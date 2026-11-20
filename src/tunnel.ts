@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { unzipSync } from "fflate";
 import type { AppConfig, BrowserInteractionMode, TunnelConfig } from "./config";
 import { atomicWriteFile, getConfigDir } from "./config";
 import { runCommand, runChecked } from "./process";
+import { getTunnelServiceStatus, tunnelServiceDefinitionMatches } from "./tunnel-service";
 
 export const TUNNEL_VERSION = "0.0.16";
 const MIGRATABLE_TUNNEL_VERSIONS = new Set(["0.0.10", "0.0.12"]);
@@ -445,10 +446,64 @@ export function parseTunnelStatus(output: string, alias: string, exitStatus = 0)
   }
 }
 
-export function tunnelStatus(config: AppConfig): TunnelRuntimeStatus {
+async function launchdTunnelStatus(settings: TunnelConfig): Promise<TunnelRuntimeStatus> {
+  const pending = { ok: false, processRunning: true, healthy: false, ready: false, state: "starting" };
+  let endpoint: URL;
+  try {
+    const profile = Bun.YAML.parse(readFileSync(join(settings.profileDir, settings.profileName + ".yaml"), "utf8"));
+    const urlFile = nestedRecord(profile, "health")?.url_file;
+    if (nestedRecord(profile, "control_plane")?.tunnel_id !== settings.tunnelId
+      || typeof urlFile !== "string" || !isAbsolute(urlFile)) {
+      return { ...pending, detail: "Tunnel profile does not identify the configured tunnel and health URL file" };
+    }
+    endpoint = new URL(readFileSync(urlFile, "utf8").trim());
+    if (endpoint.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(endpoint.hostname)
+      || !endpoint.port || endpoint.username || endpoint.password || endpoint.pathname !== "/" || endpoint.search || endpoint.hash) {
+      return { ...pending, detail: "Tunnel health URL is not a loopback admin endpoint" };
+    }
+  } catch {
+    return { ...pending, detail: "Tunnel profile or local health URL is unavailable" };
+  }
+  try {
+    const probe = (path: string) => fetch(new URL(path, endpoint), {
+      redirect: "error", proxy: "", signal: AbortSignal.timeout(2_000),
+    });
+    const statusCode = async (path: string) => {
+      const response = await probe(path);
+      await response.body?.cancel();
+      return response.status;
+    };
+    const [status, health, readiness] = await Promise.all([probe("/api/status"), statusCode("/healthz"), statusCode("/readyz")]);
+    if ((await status.json() as { control_plane_tunnel_id?: string })?.control_plane_tunnel_id !== settings.tunnelId || !status.ok) {
+      return { ...pending, detail: "Local endpoint did not confirm the configured tunnel ID" };
+    }
+    const healthy = health === 200;
+    const ready = healthy && readiness === 200;
+    return {
+      ok: ready, processRunning: true, healthy, ready, state: ready ? "ready" : healthy ? "healthy" : "starting",
+      detail: `launchd process_running=true healthy=${healthy} ready=${ready}; healthz=${health} readyz=${readiness}`,
+    };
+  } catch {
+    return { ...pending, detail: "Local tunnel health probe did not complete" };
+  }
+}
+
+export async function tunnelStatus(config: AppConfig): Promise<TunnelRuntimeStatus> {
   const settings = tunnel(config);
   if (!existsSync(settings.binaryPath)) {
     return { ok: false, processRunning: false, healthy: false, ready: false, detail: `Missing ${settings.binaryPath}` };
+  }
+  // Bootstrap owns an alias until it stops its client and loads the LaunchAgent.
+  // The alias PID remains stopped while launchd runs the same profile directly.
+  if (config.browserHost === "managed-chrome" && config.purpose !== "dev-harness") {
+    const service = getTunnelServiceStatus();
+    if (service.loaded) {
+      if (!service.running || !tunnelServiceDefinitionMatches(config)) {
+        return { ok: false, processRunning: false, healthy: false, ready: false, state: "stopped",
+          detail: "The configured launchd tunnel service is not running with the expected definition" };
+      }
+      return launchdTunnelStatus(settings);
+    }
   }
   const result = runCommand(
     settings.binaryPath,
@@ -463,10 +518,10 @@ export async function waitForTunnelReady(
   timeoutMs = TUNNEL_READY_TIMEOUT_MS,
 ): Promise<TunnelRuntimeStatus> {
   const deadline = Date.now() + timeoutMs;
-  let status = tunnelStatus(config);
+  let status = await tunnelStatus(config);
   while (!status.ok && Date.now() < deadline) {
     await new Promise(resolveWait => setTimeout(resolveWait, TUNNEL_STATUS_POLL_INTERVAL_MS));
-    status = tunnelStatus(config);
+    status = await tunnelStatus(config);
   }
   return status;
 }

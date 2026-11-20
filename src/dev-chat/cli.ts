@@ -315,7 +315,7 @@ export async function runDevCommand(args: string[]): Promise<void> {
         const loaded = loadConfig();
         config = { configured: true, mode: loaded.mode, purpose: loaded.purpose };
         if (loaded.mode === "full") {
-          const inspected = tunnelStatus(loaded);
+          const inspected = await tunnelStatus(loaded);
           mcpRuntime = { required: true, ready: inspected.ok && inspected.ready, detail: inspected.detail };
         }
       } catch (error) {

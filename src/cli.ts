@@ -520,7 +520,7 @@ async function tunnelCommand(args: string[]): Promise<void> {
   else if (action !== "status") throw new Error(`Unknown tunnel action: ${action}`);
   const status = action === "start" || action === "restart"
     ? await waitForTunnelReady(config)
-    : tunnelStatus(config);
+    : await tunnelStatus(config);
   const service = getTunnelServiceStatus();
   stdout.write(`${JSON.stringify({ service, runtime: status }, null, 2)}\n`);
   if (action !== "stop" && (!service.running || !status.ok)) process.exitCode = 1;

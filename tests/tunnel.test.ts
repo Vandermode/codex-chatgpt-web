@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { zipSync } from "fflate";
 import * as config from "../src/config";
 import * as commands from "../src/process";
-import { TUNNEL_VERSION, connectTunnel, createTunnelConfig, installTunnelClient, parseTunnelStatus, stopTunnel, tunnelClientInstallAction, tunnelCommandOutput, tunnelConnectLaunchError } from "../src/tunnel";
+import * as tunnelService from "../src/tunnel-service";
+import { TUNNEL_VERSION, connectTunnel, createTunnelConfig, installTunnelClient, parseTunnelStatus, stopTunnel, tunnelClientInstallAction, tunnelCommandOutput, tunnelConnectLaunchError, tunnelStatus } from "../src/tunnel";
 
 test("native connect completes shared MCP initialization without changing the parent environment", () => {
   const root = fs.mkdtempSync(join(tmpdir(), "tunnel-connect-"));
@@ -214,6 +215,55 @@ test("upgrades 0.0.12 with verified assets and restores it if manifest installat
 });
 
 describe("tunnel status boundary", () => {
+  test("checks launchd's live profile after the managed bootstrap client stops", async () => {
+    const root = fs.mkdtempSync(join(tmpdir(), "launchd-tunnel-status-"));
+    const tunnelId = "tunnel_" + "a".repeat(32);
+    let servingId = tunnelId;
+    let readiness = 200;
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      switch (new URL(request.url).pathname) {
+        case "/api/status": return Response.json({ control_plane_tunnel_id: servingId });
+        case "/healthz": return new Response("live");
+        case "/readyz": return new Response("ready", { status: readiness });
+        default: return new Response(null, { status: 404 });
+      }
+    } });
+    const app = { mode: "full", browserHost: "managed-chrome", tunnel: {
+      binaryPath: process.execPath, alias: "ours", profileName: "ours", profileDir: root, tunnelId,
+    } } as config.AppConfig;
+    const service = { supported: true, loaded: true, installed: true, running: true, label: "test" };
+    const state = spyOn(tunnelService, "getTunnelServiceStatus").mockReturnValue(service);
+    const matches = spyOn(tunnelService, "tunnelServiceDefinitionMatches").mockReturnValue(true);
+    const command = spyOn(commands, "runCommand").mockReturnValue({
+      status: 0, stdout: JSON.stringify({ entries: [{ alias: "ours", runtime_state: "stopped" }] }), stderr: "",
+    });
+    try {
+      const file = join(root, "health.url");
+      fs.writeFileSync(join(root, "ours.yaml"), JSON.stringify({ control_plane: { tunnel_id: tunnelId }, health: { url_file: file } }));
+      fs.writeFileSync(file, server.url.origin);
+      expect(await tunnelStatus(app)).toMatchObject({ ok: true, state: "ready" });
+      readiness = 503;
+      expect(await tunnelStatus(app)).toMatchObject({ ok: false, processRunning: true, healthy: true, ready: false });
+      servingId = "another-tunnel";
+      readiness = 200;
+      expect(await tunnelStatus(app)).toMatchObject({ ok: false, healthy: false, ready: false });
+      fs.writeFileSync(file, "http://example.invalid:7777");
+      expect((await tunnelStatus(app)).detail).toContain("loopback");
+      state.mockReturnValue({ ...service, running: false });
+      expect(await tunnelStatus(app)).toMatchObject({ ok: false, processRunning: false, state: "stopped" });
+      expect(command).not.toHaveBeenCalled();
+      state.mockReturnValue({ ...service, loaded: false, running: false });
+      expect(await tunnelStatus(app)).toMatchObject({ state: "stopped" });
+      expect(command.mock.calls[0]?.[1]).toEqual(["runtimes", "cleanup", "--json"]);
+    } finally {
+      state.mockRestore();
+      matches.mockRestore();
+      command.mockRestore();
+      await server.stop(true);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("requires the exact alias to have a locally verified ready runtime", () => {
     expect(parseTunnelStatus(JSON.stringify({
       entries: [{ alias: "ours", runtime_state: "ready" }],
