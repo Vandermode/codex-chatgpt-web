@@ -59,7 +59,7 @@ const PICKERS = {
 
 const FIXTURE = readFileSync(new URL("./fixtures/chatgpt-model-picker-power-2026-09-29.html", import.meta.url), "utf8");
 
-async function selectGpt6Pro(picker: Picker) {
+async function selectGpt6Pro(picker: Picker, fixture = FIXTURE) {
   const browser = await chromium.launch({ executablePath: process.env.CHATGPT_DOM_TEST_BROWSER, headless: true });
   try {
     const page = await browser.newPage();
@@ -68,7 +68,7 @@ async function selectGpt6Pro(picker: Picker) {
       + "; window.pickerStatus = (_effort, value) => "
       + JSON.stringify(["Instant", "Medium", "High", "Extra High", "Pro"].map((effort, value) => picker.status(effort, value)))
       + "[value];</script>";
-    await page.setContent(config + FIXTURE);
+    await page.setContent(config + fixture);
     const worker = Object.create(ChatGptBrowserWorker.prototype) as any;
     try {
       const mode = await worker.selectModelAndEffort(page, CHATGPT_WEB_MODEL_ID, "max", {
@@ -89,6 +89,12 @@ test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("GPT-6 Pro is verified from t
 
 test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("GPT-6 Pro is still verified from the versioned slider announcement", async () => {
   expect(await selectGpt6Pro(PICKERS.versionedAnnouncement)).toEqual({ ok: true, label: "Pro", usageModel: "gpt-6-pro", draft: "Draft" });
+}, 60_000);
+
+test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("a checked GPT-6 row identifies the family of the Pro-only header", async () => {
+  const fixture = FIXTURE.replace(">Latest<", ">GPT-6<");
+  const result = await selectGpt6Pro(PICKERS.versionless, fixture);
+  expect(result).toEqual({ ok: true, label: "Pro", usageModel: "gpt-6-pro", draft: "Draft" });
 }, 60_000);
 
 for (const scenario of ["future", "versionless", "conflicting"] as const)

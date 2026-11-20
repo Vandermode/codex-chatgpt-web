@@ -125,7 +125,17 @@ export async function readChatGptModelAnnouncements(slider: Locator): Promise<st
           if (word) words.push(word);
         }
       }
-      descriptions.push(words.join(" "));
+      const header = words.join(" ");
+      descriptions.push(header);
+      // In the split GPT-6 picker the header shows the effort and the checked radio
+      // identifies the family. "Latest" and "Default" do not identify a version.
+      if (header === "Pro" && descriptions.some(text => /^Pro, 5 of 5\.$/.test(text.trim()))) {
+        const checked = [...(menu?.querySelectorAll('[role="menuitemradio"][aria-checked="true"]') ?? [])]
+          .filter(row => row.closest('[role="menu"]') === menu);
+        if (checked.length === 1 && checked[0]!.textContent?.trim() === "GPT-6") {
+          descriptions.push("GPT-6 Pro");
+        }
+      }
     }
     return descriptions;
   });
