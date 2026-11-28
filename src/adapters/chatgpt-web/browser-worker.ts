@@ -12,6 +12,10 @@ import { detectChatGptLimitsPlan, readChatGptUsageAccount, readChatGptUsageModel
 import { chromium, type Browser, type BrowserContext, type JSHandle, type Locator, type Page, type Request, type Response } from "playwright-core";
 import { acquireChromeTab } from "../../chrome-tab-broker";
 import {
+  chromeConversationHash, chromeConversationId, chromeConversationUrl, readChromeConversation, saveChromeConversation,
+  type ChromeConversationHead, type ChromeConversationTurn,
+} from "./chrome-conversations";
+import {
   atomicWriteFile,
   CHATGPT_CONNECTOR_NAME,
   defaultChromeExecutable,
@@ -870,6 +874,7 @@ export interface BrowserTurn {
   retainConversation?: boolean;
   requireRetainedConversation?: boolean;
   conversationKey?: string;
+  chromeConversation?: ChromeConversationTurn;
   onPreparedSelected?: (reused: boolean, transactionId?: string) => void | Promise<void>;
   abortSignal?: AbortSignal;
   onHeartbeat?: () => void;
@@ -2006,25 +2011,29 @@ export class ChatGptBrowserWorker {
   private async withSelectedChromeTab<T>(action: (page: Page) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const { page, release } = await acquireChromeTab(signal);
     try {
-      const busy = await withBrowserTurnAbort(withChatGptBrowserObservationTimeout(page.evaluate(({ composer, stop }) => {
-        const visible = (element: Element) => element.getClientRects().length > 0
-          && getComputedStyle(element).visibility === "visible";
-        if ([...document.querySelectorAll(stop)].some(visible)) return true;
-        return [...document.querySelectorAll(composer)].filter(visible).some(element => {
-          const text = element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement
-            ? element.value : element.textContent;
-          return Boolean(text?.trim() || element.closest("form")?.querySelector(".composer-attachment-surface"));
-        });
-      }, { composer: CHATGPT_COMPOSER_SELECTOR, stop: CHATGPT_STOP_BUTTON_SELECTOR }),
-      CHATGPT_BROWSER_OBSERVATION_PROBE_TIMEOUT_MS), signal);
-      if (busy) throw new ChatGptWebAdapterError(
-        "The selected ChatGPT tab has an unsent draft or an active reply. Clear the draft or wait for the reply.",
-        { status: 409, errorType: "invalid_request_error", code: "chatgpt_selected_tab_busy", retryable: false },
-      );
+      await this.assertSelectedChromeTabIdle(page, signal);
       return await action(page);
     } finally {
       await release();
     }
+  }
+
+  private async assertSelectedChromeTabIdle(page: Page, signal?: AbortSignal): Promise<void> {
+    const busy = await withBrowserTurnAbort(withChatGptBrowserObservationTimeout(page.evaluate(({ composer, stop }) => {
+      const visible = (element: Element) => element.getClientRects().length > 0
+        && getComputedStyle(element).visibility === "visible";
+      if ([...document.querySelectorAll(stop)].some(visible)) return true;
+      return [...document.querySelectorAll(composer)].filter(visible).some(element => {
+        const text = element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement
+          ? element.value : element.textContent;
+        return Boolean(text?.trim() || element.closest("form")?.querySelector(".composer-attachment-surface"));
+      });
+    }, { composer: CHATGPT_COMPOSER_SELECTOR, stop: CHATGPT_STOP_BUTTON_SELECTOR }),
+    CHATGPT_BROWSER_OBSERVATION_PROBE_TIMEOUT_MS), signal);
+    if (busy) throw new ChatGptWebAdapterError(
+      "The selected ChatGPT tab has an unsent draft or an active reply. Clear the draft or wait for the reply.",
+      { status: 409, errorType: "invalid_request_error", code: "chatgpt_selected_tab_busy", retryable: false },
+    );
   }
 
   private enqueueMaintenance<T>(name: string, action: () => Promise<T>): Promise<T> {
@@ -2443,13 +2452,14 @@ export class ChatGptBrowserWorker {
     page: Page,
     captureDiagnostic?: (checkpoint: string) => Promise<void>,
     abortSignal?: AbortSignal,
+    useTemporaryChats = this.config.useTemporaryChats,
   ): Promise<Locator> {
     throwIfPromptAttachmentAborted(abortSignal);
     // Launcher verification refreshes its owned page before attaching Playwright so a newly added
     // connector is present in the catalog. Navigating again here destroys that freshly hydrated
     // document and made the first verification race a second SPA bootstrap. A leased turn starts on
     // about:blank and therefore still performs exactly one navigation through this same method.
-    const targetUrl = chatGptNewChatUrl(this.config.useTemporaryChats);
+    const targetUrl = chatGptNewChatUrl(useTemporaryChats);
     let navigation: Response | null | undefined;
     if (this.config.browserHost === "chrome-tab" || page.url() !== targetUrl) {
       navigation = await withBrowserTurnAbort(page.goto(targetUrl, {
@@ -2476,7 +2486,7 @@ export class ChatGptBrowserWorker {
     await captureDiagnostic?.("composer-ready");
     await throwIfChatGptSessionFailureAlert(page);
     await assertAuthenticatedChatGptPage(page);
-    await assertNewChatPage(page, this.config.useTemporaryChats);
+    await assertNewChatPage(page, useTemporaryChats);
     await captureDiagnostic?.("session-verified");
     return composer;
   }
@@ -4698,10 +4708,65 @@ export class ChatGptBrowserWorker {
     return redactChatGptUiDiagnostic(JSON.stringify({ response: responseState, overlays }));
   }
 
+  private async chromeConversationHead(
+    page: Page,
+    expectedAssistant: string,
+    signal?: AbortSignal,
+  ): Promise<ChromeConversationHead | undefined> {
+    const conversationId = chromeConversationId(page.url());
+    if (!conversationId) return undefined;
+    const state = await this.submissionDomState(page, undefined, signal);
+    const user = state.userIdentities.at(-1);
+    if (!user || state.visibleStopButtonCount > 0
+      || state.turnIdentities.at(-1) !== expectedAssistant || state.turnIdentities.at(-2) !== user
+      || state.responseIdentities.at(-1) !== expectedAssistant) return undefined;
+    const snapshot = await withBrowserTurnAbort(
+      this.responseDomSnapshot(page.locator(chatGptAssistantTurnSelector(expectedAssistant))), signal,
+    );
+    if (!snapshot.visibleText || chromeConversationId(page.url()) !== conversationId) return undefined;
+    return { conversationId, user, assistant: expectedAssistant, visibleAnswerHash: chromeConversationHash(snapshot.visibleText) };
+  }
+
+  private async matchesChromeConversationHead(page: Page, expected: ChromeConversationHead, signal?: AbortSignal): Promise<boolean> {
+    if (chromeConversationId(page.url()) !== expected.conversationId) return false;
+    const current = await this.chromeConversationHead(page, expected.assistant, signal);
+    return current?.user === expected.user && current.visibleAnswerHash === expected.visibleAnswerHash;
+  }
+
+  private async runChromeTurn(turn: BrowserTurn, page: Page): Promise<string> {
+    if (!turn.chromeConversation || !turn.prepareResume) return this.runBrowserTurn(turn, undefined, page);
+    const head = readChromeConversation(join(getConfigDir(), "runtime", "chrome-conversations"), turn.chromeConversation);
+    if (!head) return this.runBrowserTurn(turn, undefined, page);
+    const signal = turn.abortSignal;
+    let resume = false;
+    try {
+      if (chromeConversationId(page.url()) !== head.conversationId) {
+        await withBrowserTurnAbort(page.goto(chromeConversationUrl(head.conversationId), {
+          waitUntil: "domcontentloaded", timeout: 20_000,
+        }), signal);
+      }
+      if (chromeConversationId(page.url()) === head.conversationId) {
+        await withBrowserTurnAbort(page.locator(chatGptAssistantTurnSelector(head.assistant)).waitFor({
+          state: "attached", timeout: 7_000, signal,
+        }), signal);
+        resume = await this.matchesChromeConversationHead(page, head, signal);
+      }
+    } catch {
+      throwIfPromptAttachmentAborted(signal);
+    }
+    // The saved page can have its own unfinished reply or draft.
+    await this.assertSelectedChromeTabIdle(page, signal);
+    if (resume) {
+      return this.runBrowserTurn(turn, undefined, page, true, false, undefined, head);
+    }
+    console.info(`[chatgpt-web] selected Chrome conversation unavailable for trace=${turn.traceId}; restoring Codex history`);
+    return this.runBrowserTurn(turn, undefined, page);
+  }
+
   private async runExclusive(turn: BrowserTurn): Promise<string> {
     if (turn.abortSignal?.aborted) throw new DOMException("ChatGPT web turn aborted", "AbortError");
     if (this.config.browserHost === "chrome-tab") {
-      return this.withSelectedChromeTab(page => this.runBrowserTurn(turn, undefined, page), turn.abortSignal);
+      return this.withSelectedChromeTab(page => this.runChromeTurn(turn, page), turn.abortSignal);
     }
     if (this.config.browserHost !== "launcher") return this.runBrowserTurn(turn);
 
@@ -4838,6 +4903,7 @@ export class ChatGptBrowserWorker {
     reuseConversation = false,
     trackUsage = false,
     transactionId = `ctx_${randomUUID().replaceAll("-", "")}`,
+    chromeHead?: ChromeConversationHead,
   ): Promise<string> {
     if (turn.abortSignal?.aborted) throw new DOMException("ChatGPT web turn aborted", "AbortError");
     if ((turn.externalProgress !== undefined) !== (turn.completionFence !== undefined)) {
@@ -5037,6 +5103,8 @@ export class ChatGptBrowserWorker {
       // compaction needs it too; acquiring MCP tools is not a prerequisite.
       const launcherObservationRecovery = launcherSurfaceId !== undefined
         && this.config.browserHostDescriptorPath !== undefined;
+      const useTemporaryChats = this.config.useTemporaryChats
+        || (this.config.browserHost === "chrome-tab" && turn.compaction === true);
       await diagnostics.capture(page, "browser-page-acquired");
       console.info(
         `[chatgpt-web] browser turn ${turn.traceId} opened (transport=${prepared.multipart ? `multipart-${prepared.multipart.parts.length}` : "inline"}, maxMessageChars=${maxMessageChars}, estimatedInputTokens=${estimatedInputTokens}, images=${prepared.images.length}, compactionTrimmedMessages=${prepared.trimmedCompactionMessages ?? 0})`,
@@ -5067,6 +5135,7 @@ export class ChatGptBrowserWorker {
             page,
             checkpoint => diagnostics.capture(page, checkpoint),
             turn.abortSignal,
+            useTemporaryChats,
           ),
         );
       }
@@ -5291,6 +5360,7 @@ export class ChatGptBrowserWorker {
                 page,
                 checkpoint => diagnostics.capture(page, checkpoint),
                 turn.abortSignal,
+                useTemporaryChats,
               );
               mode = await this.selectModelAndEffort(
                 page,
@@ -5331,6 +5401,12 @@ export class ChatGptBrowserWorker {
             return turn.onSubmitted?.();
           }, onSendActivated: async () => {
             await this.assertSelectedEffort(page, mode);
+            if (chromeHead && !prepared.multipart
+              && !await this.matchesChromeConversationHead(page, chromeHead, turn.abortSignal)) {
+              throw new ChatGptWebAdapterError("The ChatGPT conversation changed while this turn was being prepared.", {
+                status: 409, errorType: "invalid_request_error", code: "chatgpt_selected_tab_busy", retryable: false,
+              });
+            }
             console.info(`[chatgpt-web] final_submission_prepared ${JSON.stringify({
               traceId: turn.traceId, modelFamily: mode.modelFamily, effort: mode.effort,
               parts: prepared.multipart?.parts.length ?? 1,
@@ -5676,6 +5752,22 @@ export class ChatGptBrowserWorker {
 
       const finalRejection = await submissionRejection.failure();
       if (finalRejection) throw finalRejection;
+      if (this.config.browserHost === "chrome-tab" && turn.chromeConversation) {
+        try {
+          if (!chromeConversationId(page.url())) {
+            await page.waitForURL(url => chromeConversationId(url.href) !== undefined, { timeout: 3_000 });
+          }
+          const head = await this.chromeConversationHead(page, responseTurn.identity, turn.abortSignal);
+          if (head) {
+            saveChromeConversation(join(getConfigDir(), "runtime", "chrome-conversations"), turn.chromeConversation, head, finalText);
+          } else {
+            console.warn(`[chatgpt-web] no stable selected Chrome conversation head for trace=${turn.traceId}`);
+          }
+        } catch {
+          // The answer is already complete. A missing checkpoint only prevents the next delta.
+          console.warn(`[chatgpt-web] could not save the selected Chrome conversation for trace=${turn.traceId}`);
+        }
+      }
       if (this.context && this.config.browserHost === "managed-chrome") {
         const state = await this.context.storageState();
         atomicWriteFile(this.config.storageStatePath, `${JSON.stringify(state)}\n`);

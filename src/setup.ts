@@ -306,6 +306,10 @@ function baseConfig(
     delete config.browserHostDescriptorPath;
   }
   if (options.autoApproveToolCalls !== undefined) config.autoApproveToolCalls = options.autoApproveToolCalls;
+  if (options.useTemporaryChats !== undefined) config.useTemporaryChats = options.useTemporaryChats;
+  if (options.experimentalFreshConversationPerTurn !== undefined) {
+    config.experimentalFreshConversationPerTurn = options.experimentalFreshConversationPerTurn;
+  }
   if (config.browserHost === "chrome-tab") {
     if (!existing || existing.browserInteractionMode !== "automatic") {
       throw new Error("Selected Chrome tabs require an existing automatic Web GPT setup.");
@@ -314,20 +318,18 @@ function baseConfig(
       throw new Error("Sign in directly in Chrome. Selected Chrome tabs use the model list from the existing setup.");
     }
     if (config.autoApproveToolCalls) throw new Error("Selected Chrome tabs require manual approval of tool calls.");
-    if (options.experimentalFreshConversationPerTurn === false) {
-      throw new Error("Selected Chrome tabs start a fresh chat for every turn.");
+    if (config.useTemporaryChats) {
+      if (options.experimentalFreshConversationPerTurn === false) {
+        throw new Error("Retained conversations in a selected Chrome tab require --ordinary-chats.");
+      }
+      config.experimentalFreshConversationPerTurn = true;
     }
-    config.experimentalFreshConversationPerTurn = true;
   }
   if (options.composerPredictionsEnabled !== undefined) {
     config.composerPredictionsEnabled = options.composerPredictionsEnabled;
   }
   if (options.experimentalSkillAttachments !== undefined) {
     config.experimentalSkillAttachments = options.experimentalSkillAttachments;
-  }
-  if (options.useTemporaryChats !== undefined) config.useTemporaryChats = options.useTemporaryChats;
-  if (options.experimentalFreshConversationPerTurn !== undefined) {
-    config.experimentalFreshConversationPerTurn = options.experimentalFreshConversationPerTurn;
   }
   if (options.experimentalBiggerContext !== undefined) {
     config.experimentalBiggerContext = options.experimentalBiggerContext;

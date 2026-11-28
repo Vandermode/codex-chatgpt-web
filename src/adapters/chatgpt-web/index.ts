@@ -49,6 +49,7 @@ import {
   chatGptConversationKey,
   retainedConversationResumeRequest,
 } from "./conversation-key";
+import { prepareChromeConversation } from "./chrome-conversations";
 
 function brokerSocketPath(provider: CodexProviderConfig): string {
   const configured = provider.chatgptWeb?.brokerSocketPath?.trim();
@@ -469,9 +470,14 @@ export function createChatGptWebAdapter(
       && retainedLauncherDescriptor
       ? chatGptConversationKey(checkpointInput.parsed, executionNamespace)
       : undefined;
+    const chromeConversation = provider.chatgptWeb?.browserHost === "chrome-tab"
+      && provider.chatgptWeb.useTemporaryChats === false
+      && !freshConversationPerTurn && !parsed._compactionRequest && !captureLunaCheckpoint && identity.threadId
+      ? prepareChromeConversation(checkpointInput.parsed, identity.threadId, worker.appName)
+      : undefined;
     const resumeInput = conversationKey
       ? retainedConversationResumeRequest(checkpointInput.parsed)
-      : undefined;
+      : chromeConversation?.resumeInput;
     const retainConversation = conversationKey !== undefined;
     const releaseRetainedConversation = conversationKey && retainedLauncherDescriptor
       ? async () => {
@@ -734,6 +740,7 @@ export function createChatGptWebAdapter(
         prepare: transactionId => prepareWith(checkpointInput.parsed, transactionId),
         ...(resumeInput ? { prepareResume: (transactionId?: string) => prepareWith(resumeInput, transactionId) } : {}),
         ...(retainConversation ? { retainConversation: true, conversationKey } : {}),
+        ...(chromeConversation ? { chromeConversation: chromeConversation.turn } : {}),
         abortSignal: browserAbort.signal,
         ...(parsed._compactionRequest ? { compaction: true } : {}),
         ...submissionLifecycle,
@@ -797,6 +804,7 @@ export function createChatGptWebAdapter(
       prepare: transactionId => prepareWith(checkpointInput.parsed, transactionId),
       ...(resumeInput ? { prepareResume: (transactionId?: string) => prepareWith(resumeInput, transactionId) } : {}),
       ...(retainConversation ? { retainConversation: true, conversationKey } : {}),
+      ...(chromeConversation ? { chromeConversation: chromeConversation.turn } : {}),
       abortSignal: browserAbort.signal,
       ...(parsed._compactionRequest ? { compaction: true } : {}),
       ...submissionLifecycle,

@@ -56,6 +56,12 @@ same Full harness connector for local tools.
    the tab is connected. Each Codex turn starts a fresh ChatGPT conversation in that tab, using
    your existing Temporary Chat preference. The tab handles one task at a time.
 
+To keep a regular ChatGPT conversation for each Codex thread, rerun setup with
+`--chrome-tab --ordinary-chats --retained-conversation --restart-service` and your existing
+operating mode. Switching Codex threads opens the corresponding conversation in the same Chrome
+tab. Regular conversations appear in your ChatGPT history. If a saved conversation can no longer
+be verified, Web GPT starts a new one and restores context from Codex.
+
 Chrome shows a debugging banner during each turn. The unpacked extension requests Chrome's
 debugging permission to operate the selected tab. Click the extension icon again to disconnect
 or use `codex-chatgpt-web chrome-tab status` to check the connection. Complete any browser
