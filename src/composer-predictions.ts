@@ -7,6 +7,10 @@ import { resolveChatGptWebModelMode } from "./adapters/chatgpt-web/model";
 /** Apply the user's prediction policy without changing the originating task's model or settings. */
 export function configureComposerPrediction(parsed: CodexParsedRequest, config: AppConfig): AppConfig {
   if (!config.composerPredictionsEnabled) throw new Error("Next-message predictions are disabled in Launcher settings.");
+  if (config.browserHost === "chrome-tab") {
+    // Predictions open a fresh chat. Reserve the single selected tab for user-initiated work.
+    throw new Error("Next-message predictions are unavailable with a selected Chrome tab.");
+  }
   if (config.browserInteractionMode !== "automatic" || !config.solAvailable) {
     throw new Error("Next-message predictions require GPT-6 Sol Medium in Automatic mode.");
   }

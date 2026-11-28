@@ -73,6 +73,24 @@ test("disabled, Free, and manual-mode predictions stop before constructing an ad
   }
 });
 
+test("background predictions cannot occupy the selected Chrome tab between user turns", async () => {
+  const config = { ...defaultConfig("full"), proAvailable: true, browserHost: "chrome-tab" as const };
+  const body = { ...base, model: "chatgpt-web/gpt-6.2-sol", reasoning: { effort: "medium" } };
+  for (const stream of [true, false]) {
+    const result = await send({ ...body, stream }, config);
+    expect(result.response.status).toBe(400);
+    expect(result.constructions).toBe(0);
+    expect(JSON.parse(result.text).error.message).toContain("selected Chrome tab");
+  }
+
+  const followUp = await send({ ...body, client_metadata: {
+    "x-codex-turn-metadata": JSON.stringify({ ...metadata, turn_trigger: "user" }),
+  } }, config);
+  expect(followUp.response.status).toBe(200);
+  expect(followUp.constructions).toBe(1);
+  expect(followUp.observed!.provider.chatgptWeb).toMatchObject({ browserHost: "chrome-tab", localToolsEnabled: true });
+});
+
 test("oversized predictions skip rather than opening a tab, staging, or silently shortening history", async () => {
   for (const proAvailable of [false, true]) {
     const result = await send({ ...base, input: [{ type: "message", role: "user", content: [{
