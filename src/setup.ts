@@ -38,7 +38,7 @@ import {
   restartService,
   uninstallService,
 } from "./service";
-import { connectTunnel, createTunnelConfig, installRuntimeKey, installRuntimeKeyBytes, installTunnelClient, managedRuntimeKeyPath, stopTunnel, waitForTunnelReady } from "./tunnel";
+import { connectTunnel, createTunnelConfig, installRuntimeKey, installRuntimeKeyBytes, installTunnelClient, managedRuntimeKeyPath, stopTunnel, tunnelProfileMatchesWorker, waitForTunnelReady } from "./tunnel";
 import { getTunnelServiceStatus, installTunnelService, restartTunnelService, stopTunnelService, tunnelServiceDefinitionMatches, uninstallTunnelService } from "./tunnel-service";
 import { VERSION } from "./version";
 
@@ -637,16 +637,14 @@ export async function setup(options: SetupOptions): Promise<SetupResult> {
     stopTunnel(existing);
   }
   if (config.mode === "full") {
-    const profilePath = join(config.tunnel!.profileDir, `${config.tunnel!.profileName}.yaml`);
     const tunnelService = getTunnelServiceStatus();
-    const needsProfile = !existsSync(profilePath);
     if (launcherOwned) {
       if (tunnelService.installed || tunnelService.loaded) await uninstallTunnelService();
       // Commit the inputs before acquiring a runtime. The launcher supervisor creates the
       // profile, proves readiness/MCP health, and cleans up failed startup under one owner.
     } else {
       const needsOwnershipMigration = !tunnelService.installed || !tunnelService.loaded || !tunnelServiceDefinitionMatches(config);
-      if (needsOwnershipMigration || needsProfile) {
+      if (needsOwnershipMigration || !tunnelProfileMatchesWorker(config)) {
         await assertServiceIdle(config);
         if (tunnelService.loaded) await stopTunnelService();
         await bootstrapTunnelProfile(config);

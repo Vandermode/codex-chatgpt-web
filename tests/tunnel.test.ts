@@ -7,7 +7,32 @@ import { zipSync } from "fflate";
 import * as config from "../src/config";
 import * as commands from "../src/process";
 import * as tunnelService from "../src/tunnel-service";
-import { TUNNEL_VERSION, connectTunnel, createTunnelConfig, installTunnelClient, parseTunnelStatus, stopTunnel, tunnelClientInstallAction, tunnelCommandOutput, tunnelConnectLaunchError, tunnelStatus } from "../src/tunnel";
+import { TUNNEL_VERSION, connectTunnel, createTunnelConfig, installTunnelClient, mcpCommand, parseTunnelStatus, stopTunnel, tunnelClientInstallAction, tunnelCommandOutput, tunnelConnectLaunchError, tunnelProfileMatchesWorker, tunnelStatus } from "../src/tunnel";
+
+test("a tunnel profile saved by an older bundle does not match the installed worker", () => {
+  const root = fs.mkdtempSync(join(tmpdir(), "tunnel-profile-worker-"));
+  try {
+    const app = config.defaultConfig("full");
+    const tunnelId = `tunnel_${"a".repeat(32)}`;
+    app.tunnel = {
+      binaryPath: process.execPath, runtimeKeyFile: join(root, "key"),
+      alias: "fixture", profileName: "fixture", profileDir: root, tunnelId,
+    };
+    const writeProfile = (command: string, id = tunnelId) => fs.writeFileSync(join(root, "fixture.yaml"),
+      Bun.YAML.stringify({ control_plane: { tunnel_id: id }, mcp: { commands: [{ command }] } }));
+    const oldCommand = mcpCommand(app);
+    writeProfile(oldCommand);
+    expect(tunnelProfileMatchesWorker(app)).toBe(true);
+    app.runtimeCommand = [join(root, "new bundle", "bin", "codex-chatgpt-web")];
+    expect(tunnelProfileMatchesWorker(app)).toBe(false);
+    writeProfile(mcpCommand(app), `tunnel_${"b".repeat(32)}`);
+    expect(tunnelProfileMatchesWorker(app)).toBe(false);
+    writeProfile(mcpCommand(app));
+    expect(tunnelProfileMatchesWorker(app)).toBe(true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("native connect completes shared MCP initialization without changing the parent environment", () => {
   const root = fs.mkdtempSync(join(tmpdir(), "tunnel-connect-"));

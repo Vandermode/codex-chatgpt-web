@@ -266,6 +266,21 @@ export function mcpCommand(config: AppConfig, platform = process.platform): stri
   return command.map(shellQuote).join(" ");
 }
 
+/** A launchd restart rereads the profile, which can still point at an older bundle. */
+export function tunnelProfileMatchesWorker(config: AppConfig): boolean {
+  const settings = tunnel(config);
+  try {
+    const profile = Bun.YAML.parse(readFileSync(join(settings.profileDir, `${settings.profileName}.yaml`), "utf8"));
+    const commands = nestedRecord(profile, "mcp")?.commands;
+    return nestedRecord(profile, "control_plane")?.tunnel_id === settings.tunnelId
+      && Array.isArray(commands)
+      && commands.length === 1
+      && commands[0]?.command === mcpCommand(config);
+  } catch {
+    return false;
+  }
+}
+
 function tunnel(config: AppConfig): TunnelConfig {
   if (config.mode !== "full" || !config.tunnel) throw new Error("Tunnel commands require full mode");
   return config.tunnel;

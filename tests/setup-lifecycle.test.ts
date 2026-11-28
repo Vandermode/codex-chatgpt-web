@@ -245,7 +245,7 @@ for (const development of [false, true]) {
   });
 }
 
-test.skipIf(process.platform !== "darwin")("external service setup retains validation cleanup on success and failure", async () => {
+test.skipIf(process.platform !== "darwin")("external service setup regenerates a stale worker profile and retains validation cleanup", async () => {
   const root = mkdtempSync(join(tmpdir(), "codex-web-external-setup-"));
   const configPath = join(root, "config.json");
   const key = join(root, "runtime.key");
@@ -263,6 +263,7 @@ test.skipIf(process.platform !== "darwin")("external service setup retains valid
   const calls: string[] = [];
   let ready = true;
   let stopFails = false;
+  let tunnelLoaded = false;
   const mocks = [
     spyOn(configModule, "getConfigPath").mockReturnValue(configPath),
     spyOn(configModule, "loadConfigForSetup").mockReturnValue(existing),
@@ -276,8 +277,15 @@ test.skipIf(process.platform !== "darwin")("external service setup retains valid
     spyOn(service, "installService").mockReturnValue({ installed: true, loaded: true } as never),
     spyOn(service, "restartService").mockResolvedValue({ installed: true, loaded: true } as never),
     spyOn(service, "removeLegacyRuntimeArtifacts").mockImplementation(() => {}),
-    spyOn(tunnelService, "getTunnelServiceStatus").mockReturnValue({ installed: false, loaded: false } as never),
+    spyOn(tunnelService, "getTunnelServiceStatus").mockImplementation(() => ({ installed: tunnelLoaded, loaded: tunnelLoaded }) as never),
+    spyOn(tunnelService, "tunnelServiceDefinitionMatches").mockReturnValue(true),
+    spyOn(tunnelService, "stopTunnelService").mockImplementation(async () => {
+      calls.push("external stop");
+      tunnelLoaded = false;
+      return { installed: true, loaded: false } as never;
+    }),
     spyOn(tunnelService, "installTunnelService").mockImplementation(() => { calls.push("service"); return { installed: true, loaded: true } as never; }),
+    spyOn(tunnel, "tunnelProfileMatchesWorker").mockReturnValue(false),
     spyOn(tunnel, "managedRuntimeKeyPath").mockReturnValue(key),
     spyOn(tunnel, "installTunnelClient").mockResolvedValue(join(root, "tunnel-client")),
     spyOn(tunnel, "connectTunnel").mockImplementation(() => { calls.push("connect"); }),
@@ -291,6 +299,10 @@ test.skipIf(process.platform !== "darwin")("external service setup retains valid
     const options = { mode: "full" as const, subagentProtocol: "native" as const, tunnelId: `tunnel_${"b".repeat(32)}`, restartService: true };
     expect((await setup(options)).tunnelReady).toBe(true);
     expect(calls).toEqual(["connect", "ready", "stop", "service", "ready"]);
+    tunnelLoaded = true;
+    calls.length = 0;
+    expect((await setup(options)).tunnelReady).toBe(true);
+    expect(calls).toEqual(["external stop", "connect", "ready", "stop", "service", "ready"]);
     ready = false;
     calls.length = 0;
     await expect(setup(options)).rejects.toThrow("did not become healthy and ready");
