@@ -510,7 +510,7 @@ export async function tunnelStatus(config: AppConfig): Promise<TunnelRuntimeStat
   }
   // Bootstrap owns an alias until it stops its client and loads the LaunchAgent.
   // The alias PID remains stopped while launchd runs the same profile directly.
-  if (config.browserHost === "managed-chrome" && config.purpose !== "dev-harness") {
+  if (config.browserHost !== "launcher" && config.purpose !== "dev-harness") {
     const service = getTunnelServiceStatus();
     if (service.loaded) {
       if (!service.running || !tunnelServiceDefinitionMatches(config)) {

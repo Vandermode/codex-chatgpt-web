@@ -49,6 +49,7 @@ export interface SetupOptions {
   subagentProtocol?: SubagentProtocol;
   port?: number;
   chromeExecutablePath?: string;
+  chromeTab?: boolean;
   browserHostDescriptorPath?: string;
   refreshAccountCapabilities?: boolean;
   forceLogin?: boolean;
@@ -289,8 +290,14 @@ function baseConfig(
     if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65_535) throw new Error("--port must be an integer from 1 to 65535");
     config.port = options.port;
   }
+  if (options.chromeTab && (options.chromeExecutablePath || options.browserHostDescriptorPath)) {
+    throw new Error("--chrome-tab cannot be combined with --chrome or --browser-host-descriptor");
+  }
   if (options.chromeExecutablePath) config.chromeExecutablePath = options.chromeExecutablePath;
-  if (options.browserHostDescriptorPath) {
+  if (options.chromeTab) {
+    config.browserHost = "chrome-tab";
+    delete config.browserHostDescriptorPath;
+  } else if (options.browserHostDescriptorPath) {
     config.browserHost = "launcher";
     config.browserHostDescriptorPath = options.browserHostDescriptorPath;
     config.brokerSocketPath = defaultBrokerEndpoint();
@@ -299,6 +306,19 @@ function baseConfig(
     delete config.browserHostDescriptorPath;
   }
   if (options.autoApproveToolCalls !== undefined) config.autoApproveToolCalls = options.autoApproveToolCalls;
+  if (config.browserHost === "chrome-tab") {
+    if (!existing || existing.browserInteractionMode !== "automatic") {
+      throw new Error("Selected Chrome tabs require an existing automatic Web GPT setup.");
+    }
+    if (options.forceLogin || options.refreshAccountCapabilities) {
+      throw new Error("Sign in directly in Chrome. Selected Chrome tabs use the model list from the existing setup.");
+    }
+    if (config.autoApproveToolCalls) throw new Error("Selected Chrome tabs require manual approval of tool calls.");
+    if (options.experimentalFreshConversationPerTurn === false) {
+      throw new Error("Selected Chrome tabs start a fresh chat for every turn.");
+    }
+    config.experimentalFreshConversationPerTurn = true;
+  }
   if (options.composerPredictionsEnabled !== undefined) {
     config.composerPredictionsEnabled = options.composerPredictionsEnabled;
   }
@@ -481,7 +501,7 @@ function prepareSetup(options: SetupOptions): PreparedSetup {
   const launcherOwned = config.browserHost === "launcher";
   if (!launcherOwned && process.platform !== "darwin") {
     throw new Error(
-      "Terminal-only managed Chrome setup currently requires macOS. "
+      "Terminal-only browser setup currently requires macOS. "
       + "Use the Codex Web GPT launcher on Windows or Linux.",
     );
   }
@@ -567,7 +587,7 @@ export async function setup(options: SetupOptions): Promise<SetupResult> {
     solAvailable = capabilities.solAvailable;
     extraHighAvailable = capabilities.extraHighAvailable;
     proAvailable = capabilities.proAvailable;
-  } else {
+  } else if (config.browserHost === "managed-chrome") {
     const stored = storedBrowserLoginCapabilities(config);
     solAvailable = stored.solAvailable;
     extraHighAvailable = stored.extraHighAvailable;

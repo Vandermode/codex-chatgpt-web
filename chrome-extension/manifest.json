@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Codex Web GPT \u2014 ChatGPT Tab",
+  "version": "0.1.0",
+  "description": "Connect one tab you select to your local Codex Web GPT service.",
+  "minimum_chrome_version": "136",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxHyI2gd/lA/UKdqbOOevp9JSoq+uYblMv3jK7JvMxFLsGpuUEbmvc1XhnjZOB6uFYeSm/UuirX11gilPsBn3+w6GQO7LuqII+s1Yyw6TwFVk4Hz/IGi5912OGq514GZ/7nCLOf6yhgic1uHHV1iD/b9AjnqCWZb+b5ZiO17D+ADOgvuLD2Pg43ZQHVZyDlEoJhrBaGgZa1v2e4o/L72JAiNfywxQbGmallphpGvyBgkj6AveJaH4XBhG4r+f5Bv1U1a49Mhz4S+lBWSsbkZQTGurPThYKqK38IqY5oieLDQV+6IuLaosG7aCKwyhU1ZfowczYt0THfpG8IN7R9y9MQIDAQAB",
+  "permissions": [
+    "activeTab",
+    "debugger",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Connect this ChatGPT tab to Web GPT"
+  }
+}

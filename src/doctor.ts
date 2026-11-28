@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { inspectCodexCompaction } from "./doctor-compaction";
 import { inspectCodexIntegration } from "./codex-integration";
 import { browserLoginStateExists, loginVerificationMarkerPath } from "./browser-login";
+import { chromeTabStatus } from "./chrome-tab-broker";
 import { getServiceStatus } from "./service";
 import { tunnelStatus } from "./tunnel";
 import { getTunnelServiceStatus } from "./tunnel-service";
@@ -153,6 +154,19 @@ export async function runDoctor(): Promise<DoctorReport> {
         message: "Embedded launcher browser is unavailable",
         detail: error instanceof Error ? error.message : String(error),
       });
+    }
+  } else if (config.browserHost === "chrome-tab") {
+    try {
+      const { bound, busy } = await chromeTabStatus();
+      checks.push({
+        id: "browser-host", status: bound ? "ok" : "warning",
+        message: bound
+          ? busy ? "Selected Chrome tab is running a Web GPT task" : "Selected Chrome tab is connected"
+          : "Select a ChatGPT tab using the Web GPT Chrome extension",
+      });
+    } catch (error) {
+      checks.push({ id: "browser-host", status: "error", message: "Chrome tab broker is unavailable",
+        detail: error instanceof Error ? error.message : String(error) });
     }
   } else {
     if (!existsSync(config.chromeExecutablePath)) {

@@ -41,6 +41,27 @@ Full harness mode connects ChatGPT to the current task’s files, terminal, tool
 
 The app includes its browser and runtime. No separate Chrome, Node, or Bun installation is needed.
 
+### Use an existing Chrome tab on macOS
+
+If you already have the automatic background service configured, you can select a signed-in
+ChatGPT tab in Google Chrome for Web GPT. This keeps the native Codex model picker and uses the
+same Full harness connector for local tools.
+
+1. From the updated runtime, run `codex-chatgpt-web chrome-tab install-host`. It prints the
+   extension directory. Open `chrome://extensions`, enable **Developer mode**, and use **Load
+   unpacked** to load that directory.
+2. Run `codex-chatgpt-web setup --full --chrome-tab --restart-service`. For an existing
+   browser-only installation, use `--browser-only` in place of `--full`.
+3. Open an idle, signed-in `https://chatgpt.com` tab and click the extension icon. **ON** means
+   the tab is connected. Each Codex turn starts a fresh ChatGPT conversation in that tab, using
+   your existing Temporary Chat preference. The tab handles one task at a time.
+
+Chrome shows a debugging banner during each turn. The unpacked extension requests Chrome's
+debugging permission to operate the selected tab. Click the extension icon again to disconnect
+or use `codex-chatgpt-web chrome-tab status` to check the connection. Complete any browser
+verification yourself in Chrome. To return to the managed browser, pass `--chrome PATH` with
+your Chrome executable in place of `--chrome-tab` in setup.
+
 <details>
 <summary><strong>Terminal install, updates & repair</strong></summary>
 

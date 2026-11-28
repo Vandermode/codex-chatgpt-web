@@ -10,6 +10,7 @@ import { readChatGptUserMessage } from "./browser-user-message";
 import { validateSkillFiles } from "./skill-attachments";
 import { detectChatGptLimitsPlan, readChatGptUsageAccount, readChatGptUsageModel, supportsChatGptUsageTracking, type ChatGptUsageModel } from "./limits";
 import { chromium, type Browser, type BrowserContext, type JSHandle, type Locator, type Page, type Request, type Response } from "playwright-core";
+import { acquireChromeTab } from "../../chrome-tab-broker";
 import {
   atomicWriteFile,
   CHATGPT_CONNECTOR_NAME,
@@ -945,7 +946,7 @@ interface ChatGptSubmissionDomCache {
 
 export interface ResolvedBrowserConfig {
   appName: string;
-  browserHost: "managed-chrome" | "launcher";
+  browserHost: "managed-chrome" | "launcher" | "chrome-tab";
   browserHostDescriptorPath?: string;
   browserHelperScriptPath?: string;
   browserDiagnosticsPath?: string;
@@ -1957,7 +1958,8 @@ export class ChatGptBrowserWorker {
     if (!/^[A-Za-z0-9_-]{6,128}$/.test(traceId)) {
       return Promise.reject(new Error("ChatGPT connector verification trace id is invalid"));
     }
-    return this.enqueueMaintenance("connector verification", () => this.verifyConnectorExclusive(traceId));
+    return this.enqueueMaintenance("connector verification", () =>
+      this.withMaintenancePage(page => this.verifyConnectorExclusive(page, traceId)));
   }
 
   inspectSession(detectCapabilities: boolean, traceId?: string): Promise<{
@@ -1971,19 +1973,49 @@ export class ChatGptBrowserWorker {
     if (traceId !== undefined && !/^[A-Za-z0-9_-]{6,128}$/.test(traceId)) {
       return Promise.reject(new Error("ChatGPT session inspection trace id is invalid"));
     }
-    return this.enqueueMaintenance("session inspection", () => this.inspectSessionExclusive(detectCapabilities, traceId));
+    return this.enqueueMaintenance("session inspection", () =>
+      this.withMaintenancePage(page => this.inspectSessionExclusive(page, detectCapabilities, traceId)));
   }
 
   smokeTest(abortSignal?: AbortSignal): Promise<{ effort: string; response: string }> {
-    return this.enqueueMaintenance("smoke test", () => this.smokeTestExclusive(abortSignal));
+    return this.enqueueMaintenance("smoke test", () =>
+      this.withMaintenancePage(page => this.smokeTestExclusive(page, abortSignal), abortSignal));
   }
 
   inspectLimitsPlan() {
-    return this.enqueueMaintenance("Limits setup", async () => {
-      const page = await this.ensurePage();
+    return this.enqueueMaintenance("Limits setup", () => this.withMaintenancePage(async page => {
       await this.prepareChatSurface(page);
       return detectChatGptLimitsPlan(page);
-    });
+    }));
+  }
+
+  private async withMaintenancePage<T>(action: (page: Page) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.config.browserHost !== "chrome-tab") return action(await this.ensurePage());
+    return this.withSelectedChromeTab(action, signal);
+  }
+
+  private async withSelectedChromeTab<T>(action: (page: Page) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const { page, release } = await acquireChromeTab(signal);
+    try {
+      const busy = await withBrowserTurnAbort(withChatGptBrowserObservationTimeout(page.evaluate(({ composer, stop }) => {
+        const visible = (element: Element) => element.getClientRects().length > 0
+          && getComputedStyle(element).visibility === "visible";
+        if ([...document.querySelectorAll(stop)].some(visible)) return true;
+        return [...document.querySelectorAll(composer)].filter(visible).some(element => {
+          const text = element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement
+            ? element.value : element.textContent;
+          return Boolean(text?.trim() || element.closest("form")?.querySelector(".composer-attachment-surface"));
+        });
+      }, { composer: CHATGPT_COMPOSER_SELECTOR, stop: CHATGPT_STOP_BUTTON_SELECTOR }),
+      CHATGPT_BROWSER_OBSERVATION_PROBE_TIMEOUT_MS), signal);
+      if (busy) throw new ChatGptWebAdapterError(
+        "The selected ChatGPT tab has an unsent draft or an active reply. Clear the draft or wait for the reply.",
+        { status: 409, errorType: "invalid_request_error", code: "chatgpt_selected_tab_busy", retryable: false },
+      );
+      return await action(page);
+    } finally {
+      await release();
+    }
   }
 
   private enqueueMaintenance<T>(name: string, action: () => Promise<T>): Promise<T> {
@@ -2410,7 +2442,7 @@ export class ChatGptBrowserWorker {
     // about:blank and therefore still performs exactly one navigation through this same method.
     const targetUrl = chatGptNewChatUrl(this.config.useTemporaryChats);
     let navigation: Response | null | undefined;
-    if (page.url() !== targetUrl) {
+    if (this.config.browserHost === "chrome-tab" || page.url() !== targetUrl) {
       navigation = await withBrowserTurnAbort(page.goto(targetUrl, {
         waitUntil: "domcontentloaded",
         timeout: 60_000,
@@ -3781,9 +3813,9 @@ export class ChatGptBrowserWorker {
   }
 
   private async verifyConnectorExclusive(
+    page: Page,
     traceId = `verify_${randomUUID().replaceAll("-", "")}`,
   ): Promise<string> {
-    const page = await this.ensurePage();
     const diagnostics = new ChatGptBrowserDiagnostics(
       traceId,
       this.config.browserDiagnosticsPath ?? join(getConfigDir(), "diagnostics", "browser-turns"),
@@ -3815,6 +3847,7 @@ export class ChatGptBrowserWorker {
   }
 
   private async inspectSessionExclusive(
+    page: Page,
     detectCapabilities: boolean,
     traceId = `inspect_${randomUUID().replaceAll("-", "")}`,
   ): Promise<{
@@ -3825,7 +3858,6 @@ export class ChatGptBrowserWorker {
     extraHighAvailable?: boolean;
     proAvailable?: boolean;
   }> {
-    const page = await this.ensurePage();
     if (!detectCapabilities) {
       await this.prepareChatSurface(page);
       return { authenticated: true, newChat: true, url: page.url() };
@@ -3861,8 +3893,7 @@ export class ChatGptBrowserWorker {
     }
   }
 
-  private async smokeTestExclusive(abortSignal?: AbortSignal): Promise<{ effort: string; response: string }> {
-    const page = await this.ensurePage();
+  private async smokeTestExclusive(page: Page, abortSignal?: AbortSignal): Promise<{ effort: string; response: string }> {
     await this.prepareChatSurface(page, undefined, abortSignal);
     const control = await waitForChatGptEffortControl(page, { signal: abortSignal });
     let account = { solAvailable: false, extraHighAvailable: false, proAvailable: false };
@@ -4657,6 +4688,9 @@ export class ChatGptBrowserWorker {
 
   private async runExclusive(turn: BrowserTurn): Promise<string> {
     if (turn.abortSignal?.aborted) throw new DOMException("ChatGPT web turn aborted", "AbortError");
+    if (this.config.browserHost === "chrome-tab") {
+      return this.withSelectedChromeTab(page => this.runBrowserTurn(turn, undefined, page), turn.abortSignal);
+    }
     if (this.config.browserHost !== "launcher") return this.runBrowserTurn(turn);
 
     const lease = await notifyLauncherTurn(this.config.browserHostDescriptorPath!, {

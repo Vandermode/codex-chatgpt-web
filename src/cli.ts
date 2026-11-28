@@ -6,6 +6,8 @@ import { existsSync, rmSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { stdin, stdout } from "node:process";
 import { captureSystemBrowserLoginToFile, checkBrowserEngine, loginToChatGpt } from "./browser-login";
+import { chromeTabExtensionPath, installChromeTabHost, runChromeTabNativeHost } from "./chrome-native-host";
+import { chromeTabStatus, startChromeTabBroker } from "./chrome-tab-broker";
 import { defaultConfig, getConfigDir, getConfigPath, loadConfig, loadConfigForSetup } from "./config";
 import {
   inspectLauncherBrowserHost,
@@ -43,6 +45,7 @@ Usage:
   codex-chatgpt-web route <status|connect|disconnect>
   codex-chatgpt-web subagents <status|compatibility-v1|native>
   codex-chatgpt-web browser check
+  codex-chatgpt-web chrome-tab <install-host|status>
   codex-chatgpt-web dev launcher
   codex-chatgpt-web dev status [--json]
   codex-chatgpt-web dev setup <--browser-only|--full> [options]
@@ -66,6 +69,7 @@ Setup options:
   --zero-risk-default          Zero Risk: install only the default model row
   --port NUMBER                Loopback Responses port (default: 17841)
   --chrome PATH                Google Chrome/Chromium executable used for account login
+  --chrome-tab                 Reuse a tab selected using the Web GPT Chrome extension
   --browser-host-descriptor PATH
                                Use the embedded launcher browser described by this owner-only file
   --refresh-account-capabilities
@@ -237,6 +241,9 @@ async function loginCommand(args: string[]): Promise<void> {
     if (config.browserHost === "launcher") {
       throw new Error("ChatGPT login is owned by the launcher; open Codex Web GPT and use its Sign in step");
     }
+    if (config.browserHost === "chrome-tab") {
+      throw new Error("Sign in directly in Chrome and select the ChatGPT tab with the Web GPT extension.");
+    }
     const result = await loginToChatGpt(config);
     stdout.write(`ChatGPT login stored at ${result.storageStatePath}\n`);
     return;
@@ -302,6 +309,7 @@ async function setupCommand(args: string[]): Promise<void> {
   const tunnelId = takeOption(args, "--tunnel-id");
   const runtimeKeyFile = takeOption(args, "--runtime-key-file");
   const chrome = takeOption(args, "--chrome");
+  options.chromeTab = takeFlag(args, "--chrome-tab");
   const browserHostDescriptorPath = takeOption(args, "--browser-host-descriptor");
   if (chrome) options.chromeExecutablePath = chrome;
   if (browserHostDescriptorPath) options.browserHostDescriptorPath = browserHostDescriptorPath;
@@ -609,6 +617,10 @@ async function main(): Promise<void> {
         await inspectLauncherBrowserHost(config.browserHostDescriptorPath!);
         stdout.write("Playwright can reach the authenticated ChatGPT surface embedded in the launcher.\n");
       }
+    } else if (config.browserHost === "chrome-tab") {
+      const status = await chromeTabStatus();
+      if (!status.bound) throw new Error("Select a ChatGPT tab using the Web GPT Chrome extension.");
+      stdout.write(status.busy ? "The selected Chrome tab is running a task.\n" : "The selected Chrome tab is connected.\n");
     } else {
       await checkBrowserEngine(config);
       stdout.write("Playwright can launch the configured Chrome executable.\n");
@@ -616,9 +628,28 @@ async function main(): Promise<void> {
   } else if (command === "serve") {
     assertNoArgs(args);
     const config = loadConfig();
-    const server = startServer(config);
-    stdout.write(`codex-chatgpt-web ${VERSION} listening on http://${config.host}:${server.port}/v1 (${config.mode})\n`);
-    await new Promise<void>(() => {});
+    const tabBroker = config.browserHost === "chrome-tab" ? await startChromeTabBroker() : undefined;
+    try {
+      const server = startServer(config);
+      stdout.write(`codex-chatgpt-web ${VERSION} listening on http://${config.host}:${server.port}/v1 (${config.mode})\n`);
+      await new Promise<void>(() => {});
+    } finally {
+      await tabBroker?.close();
+    }
+  } else if (command === "chrome-tab") {
+    const action = args.shift();
+    assertNoArgs(args);
+    if (action === "install-host") {
+      const extension = chromeTabExtensionPath();
+      stdout.write(`Chrome connection registered at ${installChromeTabHost()}\n`);
+      stdout.write(`Chrome extension directory: ${extension}\n`);
+    } else if (action === "status") {
+      stdout.write(JSON.stringify(await chromeTabStatus()) + "\n");
+    } else {
+      throw new Error("Chrome tab command must be: chrome-tab <install-host|status>");
+    }
+  } else if (command === "chrome-native-host") {
+    await runChromeTabNativeHost(args[0] ?? "");
   } else if (command === "dev") await runDevCommand(args);
   else if (command === "mcp") await runChatGptMcpMain(args);
   else if (command === "service") await serviceCommand(args);

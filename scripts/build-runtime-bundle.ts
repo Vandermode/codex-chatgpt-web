@@ -141,6 +141,7 @@ if (notices.exitCode !== 0) {
 }
 copyFileSync(join(root, "LICENSE"), join(output, "LICENSE"));
 cpSync(join(root, "LICENSES"), join(output, "LICENSES"), { recursive: true });
+cpSync(join(root, "chrome-extension"), join(output, "chrome-extension"), { recursive: true });
 
 interface RuntimeManifestFile {
   path: string;
