@@ -102,7 +102,8 @@ try {
         + '<button aria-label="Approval options">Options</button></div></div></section>'
         + '<script>document.querySelector("button").onclick = () => { document.querySelector("output").textContent = '
         + '"Echo: " + document.querySelector("textarea").value; document.querySelector("textarea").value = ""; };'
-        + 'document.querySelector("#allow").onclick = async () => { document.body.dataset.allowed = "true";'
+        + 'document.querySelector("#allow").onclick = async event => { document.body.dataset.allowed = "true";'
+        + 'event.currentTarget.closest("section").remove();'
         + 'document.querySelector("output").textContent = (await (await fetch("/fixture/pwd")).json()).structuredContent.output; };'
         + 'document.querySelector("input").onchange = () => fetch("/backend-api/files/process_upload_stream", { '
         + 'method: "POST", headers: {"content-type":"application/json"}, '
@@ -151,10 +152,13 @@ try {
         } finally {
           await upload.dispose();
         }
-        await assert.rejects(resolveChatGptToolConfirmation(lease.page, "Codex Native2", false, undefined, 10),
-          { code: "chatgpt_tool_approval_required" });
+        const pending = Promise.withResolvers<void>();
+        const approval = resolveChatGptToolConfirmation(lease.page, "Codex Native2", false, undefined, 10_000,
+          undefined, async waiting => { if (waiting) pending.resolve(); });
+        await pending.promise;
         assert.equal(await lease.page.locator("body").getAttribute("data-allowed"), null);
         await lease.page.getByRole("button", { name: "Allow once", exact: true }).click();
+        assert.equal(await approval, true);
         const [call] = await toolBroker.nextToolBatch(token, AbortSignal.timeout(10_000));
         assert.equal(call?.wireName, "exec_command");
         assert.deepEqual(call.arguments, { cmd: "pwd" });

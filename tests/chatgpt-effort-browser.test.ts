@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { chromium } from "playwright-core";
+import { chromium, errors } from "playwright-core";
 import { ChatGptBrowserWorker, setChatGptThinkMode } from "../src/adapters/chatgpt-web/browser-worker";
 import { CHATGPT_COMPOSER_SELECTOR } from "../src/chatgpt-ui/composer";
 import { activateChatGptEffortMenu, CHATGPT_EFFORT_CONTROL_SELECTOR, chatGptLockedEffortPanel, chatGptLockedEffortMessage, waitForChatGptEffortRange } from "../src/chatgpt-ui/model-picker";
@@ -416,6 +416,23 @@ test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("a disabled upsell does not l
         '<div data-model-picker-power-slider style="height:24px"><span role="slider"></span></div>');
     }, 2_200));
     expect(await waitForChatGptEffortRange(activation, 4_000)).toBe("slider");
+  } finally { await browser.close(); }
+}, 10_000);
+
+test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("a visible reasoning control in a background tab can open its own menu after a click timeout", async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHATGPT_DOM_TEST_BROWSER, headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(readFileSync(new URL("./fixtures/chatgpt-locked-efforts-2026-11-15.html", import.meta.url), "utf8"));
+    const control = page.locator("#control");
+    await control.evaluate(element => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      element.addEventListener("pointerdown", () => (element as HTMLElement).click(), { once: true });
+    });
+    control.click = async () => { throw new errors.TimeoutError("No animation frame on background tab"); };
+    const activation = await activateChatGptEffortMenu(page, control, { settleMs: 250 });
+    expect(activation.method).toBe("pointerdown");
+    expect(await chatGptLockedEffortPanel(activation.menu).isVisible()).toBeTrue();
   } finally { await browser.close(); }
 }, 10_000);
 

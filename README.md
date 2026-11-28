@@ -59,8 +59,9 @@ same Full harness connector for local tools.
 Chrome shows a debugging banner during each turn. The unpacked extension requests Chrome's
 debugging permission to operate the selected tab. Click the extension icon again to disconnect
 or use `codex-chatgpt-web chrome-tab status` to check the connection. Complete any browser
-verification yourself in Chrome. To return to the managed browser, pass `--chrome PATH` with
-your Chrome executable in place of `--chrome-tab` in setup.
+verification yourself in Chrome. If Codex reports a pending tool approval, review the request in
+that tab and click **Allow once** to continue the same turn. To return to the managed browser,
+pass `--chrome PATH` with your Chrome executable in place of `--chrome-tab` in setup.
 
 <details>
 <summary><strong>Terminal install, updates & repair</strong></summary>

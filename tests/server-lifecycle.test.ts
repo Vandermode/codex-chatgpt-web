@@ -4,6 +4,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chatGptWebTraceId } from "../src/adapters/chatgpt-web";
+import { chatGptToolApprovalRequiredError } from "../src/adapters/chatgpt-web/adapter-error";
 import { runStructuredCompactionOnce } from "../src/adapters/chatgpt-web/compaction-handoff";
 import { ChatGptTextFeed, ChatGptTraceFeed, chatGptTurnSessions } from "../src/adapters/chatgpt-web/turn-execution";
 import { callTurnBroker, closeTurnBrokers, RemoteTurnBroker, TurnBroker } from "../src/adapters/chatgpt-web/turn-broker";
@@ -884,7 +885,12 @@ test("authenticated cancel-all aborts fresh structured compaction work", async (
   }
 });
 
-test("a Codex retry after tab cancellation receives terminal HTTP 400 without a new browser", async () => {
+test.each([
+  { reason: "tab cancellation", failure: undefined, type: "client_closed_request", code: "client_cancelled",
+    message: "The ChatGPT browser tab was closed, so the Codex turn was cancelled." },
+  { reason: "approval timeout", failure: chatGptToolApprovalRequiredError(), type: "permission_error",
+    code: "chatgpt_tool_approval_required", message: chatGptToolApprovalRequiredError().message },
+])("a Codex retry after $reason receives terminal HTTP 400 without a new browser", async ({ failure, type, code, message }) => {
   const config = defaultConfig("browser-only");
   const turnId = "turn_cancelled_replay";
   const body = {
@@ -909,7 +915,7 @@ test("a Codex retry after tab cancellation receives terminal HTTP 400 without a 
   let rejectBrowser!: (error: Error) => void;
   chatGptTurnSessions.clear();
   const cancelledBrowser = new Promise<string>((_resolve, reject) => { rejectBrowser = reject; });
-  chatGptTurnSessions.getOrCreate("cancelled-replay", () => ({
+  const session = chatGptTurnSessions.getOrCreate("cancelled-replay", () => ({
     mode: "read-only",
     browser: cancelledBrowser,
     physicalSettlement: cancelledBrowser.then(() => undefined, () => undefined),
@@ -919,8 +925,13 @@ test("a Codex retry after tab cancellation receives terminal HTTP 400 without a 
   }), traceId);
 
   try {
-    expect(await chatGptTurnSessions.cancelTrace(traceId)).toBe(1);
-    expect(chatGptTurnSessions.cancelledError(traceId)?.message).toContain("Codex turn was cancelled");
+    if (failure) {
+      rejectBrowser(failure);
+      await session.browserOutcome;
+    } else {
+      expect(await chatGptTurnSessions.cancelTrace(traceId)).toBe(1);
+    }
+    expect(chatGptTurnSessions.terminalReconnectError(traceId)?.message).toBe(message);
     let adapterConstructions = 0;
     const response = await responseRequest(new Request("http://127.0.0.1:17841/v1/responses", {
       method: "POST",
@@ -932,13 +943,7 @@ test("a Codex retry after tab cancellation receives terminal HTTP 400 without a 
     });
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: {
-        type: "client_closed_request",
-        code: "client_cancelled",
-        message: "The ChatGPT browser tab was closed, so the Codex turn was cancelled.",
-      },
-    });
+    expect(await response.json()).toEqual({ error: { type, code, message } });
     expect(adapterConstructions).toBe(0);
   } finally {
     chatGptTurnSessions.clear();

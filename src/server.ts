@@ -765,17 +765,16 @@ export async function responseRequest(
     if (!message.includes("requires native Codex turn_id metadata")
       && !message.includes("requires a current-turn user message")) throw error;
   }
-  const cancelledError = traceId ? chatGptTurnSessions.cancelledError(traceId) : undefined;
-  if (cancelledError) {
-    // Codex retries unknown streamed response.failed codes. A replay after the user explicitly
-    // closed the only browser document is instead a terminal client state: repeating that exact
-    // request is invalid and must not recreate the DOM. Codex maps HTTP 400 to its non-retryable
-    // InvalidRequest category while the body preserves the real client_cancelled classification.
+  const reconnectError = traceId ? chatGptTurnSessions.terminalReconnectError(traceId) : undefined;
+  if (reconnectError) {
+    // Codex retries some streamed failures regardless of retryable=false. Once this browser turn
+    // is terminal, reject the reconnect before opening a new browser or replaying a tool batch.
+    const failure = reconnectError instanceof ChatGptWebAdapterError ? reconnectError : undefined;
     return new Response(JSON.stringify({
       error: {
-        type: "client_closed_request",
-        code: "client_cancelled",
-        message: cancelledError.message,
+        type: failure?.errorType ?? "client_closed_request",
+        code: failure?.code ?? "client_cancelled",
+        message: reconnectError.message,
       },
     }), {
       status: 400,

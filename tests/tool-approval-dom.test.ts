@@ -31,7 +31,7 @@ domTest("the current inline permission card explains the setting even when the c
       await expect(throwIfChatGptToolApprovalRequired(page.locator('[data-turn-key="current"]')))
         .rejects.toMatchObject({ code: "chatgpt_tool_approval_required", status: 403, retryable: false });
       await expect(throwIfChatGptToolApprovalRequired(page.locator('[data-turn-key="current"]')))
-        .rejects.toThrow("Permissions → Allow all actions");
+        .rejects.toThrow("one-time tool approval in the ChatGPT tab");
       expect(await page.locator("body").getAttribute("data-clicked")).toBeNull();
     }
   });
@@ -49,6 +49,29 @@ domTest("permission diagnosis ignores old turns, hidden cards, quoted answers, a
       await page.setContent(`<div data-turn-key="old">${inlineApproval}</div><div data-turn-key="current">${content}</div>`);
       await expect(throwIfChatGptToolApprovalRequired(page.locator('[data-turn-key="current"]'))).resolves.toBeUndefined();
     }
+  });
+}, 20_000);
+
+domTest("a current inline approval without a matching dialog waits for the user and resumes the same turn", async () => {
+  await withPage(async page => {
+    await page.setContent(`<div id="old">${inlineApproval}</div><div id="current"><div role="alert">
+      <p>Allow ChatGPT to use the account's other connector label?</p>
+      <button onclick="document.body.dataset.clicked='approved';this.closest('[role=alert]').remove()">Allow once</button>
+    </div></div>`);
+    const pending: boolean[] = [];
+    const ready = Promise.withResolvers<void>();
+    const scope = page.locator("#current");
+    const wait = resolveChatGptToolConfirmation(page, "Codex Native2", true, undefined, 2_000,
+      undefined, async value => {
+        pending.push(value);
+        if (value) ready.resolve();
+      }, scope);
+    await ready.promise;
+    expect(await page.locator("body").getAttribute("data-clicked")).toBeNull();
+    await scope.getByRole("button", { name: "Allow once" }).click();
+    expect(await wait).toBeTrue();
+    expect(pending).toEqual([true, false]);
+    expect(await page.locator("#old").getByRole("alert").count()).toBe(1);
   });
 }, 20_000);
 

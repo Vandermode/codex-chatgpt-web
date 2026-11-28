@@ -1028,7 +1028,7 @@ describe("ChatGPT outer-native harness v4", () => {
       "new-trace", undefined, "native-turn", "native-thread", chatGptInstructionLineage(steered));
     expect(cancellations).toHaveLength(1);
     expect(starts).toBe(0);
-    expect(sessions.cancelledError("old-trace")).toMatchObject({ code: "client_cancelled" });
+    expect(sessions.terminalReconnectError("old-trace")).toMatchObject({ code: "client_cancelled" });
     cleanup();
     const current = await next;
     expect(starts).toBe(1);
@@ -1439,7 +1439,7 @@ describe("ChatGPT outer-native harness v4", () => {
     [chatGptStoppedThinkingError, "chatgpt_stopped_thinking", "usage limit may have been reached", 502, "server_error"],
     [() => chatGptResponseIncompleteError("ChatGPT stopped showing generation or tool activity without a final answer."),
       "chatgpt_response_incomplete", "without a final answer", 502, "server_error"],
-    [chatGptToolApprovalRequiredError, "chatgpt_tool_approval_required", "Permissions → Allow all actions", 403, "permission_error"],
+    [chatGptToolApprovalRequiredError, "chatgpt_tool_approval_required", "one-time tool approval in the ChatGPT tab", 403, "permission_error"],
   ] as const)("browser failure preserves its exact explanation without an automatic retry (%s, %s)", async (failure, code, explanation, status, errorType) => {
     const socketPath = brokerTestEndpoint(`cgw-${code}-${process.pid}-${Date.now()}`);
     const provider: CodexProviderConfig = {

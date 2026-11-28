@@ -796,13 +796,17 @@ export class ChatGptTurnSessions {
     return { cancelled: matches.length, settlement };
   }
 
-  cancelledError(traceId: string): Error | undefined {
+  terminalReconnectError(traceId: string): Error | undefined {
     for (const session of this.entries.values()) {
       if (session.traceId !== traceId) continue;
       if (session.supersededError) return session.supersededError;
       const outcome = session.settledOutcome();
       if (outcome?.type !== "error") continue;
       if ("code" in outcome.error && outcome.error.code === "client_cancelled") return outcome.error;
+      if (outcome.error instanceof ChatGptWebAdapterError && !outcome.error.retryable
+        && outcome.error.code === "chatgpt_tool_approval_required") {
+        return outcome.error;
+      }
     }
     return undefined;
   }

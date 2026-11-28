@@ -38,8 +38,8 @@ export function chatGptResponseIncompleteError(message: string): ChatGptWebAdapt
 
 export function chatGptToolApprovalRequiredError(): ChatGptWebAdapterError {
   return new ChatGptWebAdapterError(
-    "ChatGPT is waiting for plugin permission. Open the plugin's settings in ChatGPT, "
-    + 'then Permissions → Allow all actions, and retry this turn.',
+    "The turn ended while waiting for one-time tool approval in the ChatGPT tab. "
+    + "Check which actions already ran. To continue, send a new message in Codex and review the request in the ChatGPT tab when prompted.",
     { status: 403, errorType: "permission_error", code: "chatgpt_tool_approval_required", retryable: false },
   );
 }

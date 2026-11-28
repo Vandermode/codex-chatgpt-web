@@ -151,6 +151,7 @@ export const CHATGPT_EMPTY_RESPONSE_GRACE_MS = 10_000;
 export const CHATGPT_COMPLETION_ACTION_GRACE_MS = 10 * 60_000;
 export const CHATGPT_COMPLETION_SETTLE_MS = 2_000;
 export const CHATGPT_TOOL_CONFIRMATION_TIMEOUT_MS = 60_000;
+const CHROME_TAB_TOOL_CONFIRMATION_TIMEOUT_MS = 180_000;
 export const MAX_CHATGPT_CONNECTOR_TRIGGER_ATTEMPTS = 3;
 const CHATGPT_CONNECTOR_MENTION_QUERY = "@codex";
 const CHATGPT_CONNECTOR_ACTION_TIMEOUT_MS = 10_000;
@@ -608,16 +609,19 @@ export async function throwIfChatGptDeliveryTimeoutAlert(page: Page, response: L
   );
 }
 
-export async function throwIfChatGptToolApprovalRequired(scope: Pick<Locator, "locator">): Promise<void> {
+function visibleInlineToolApproval(scope: Pick<Locator, "locator">): Locator {
   // The current inline card exposes its question in an alert, without one of the
   // approval wrappers used for automatic clicks. Its displayed plugin name can
   // also differ from the configured mention. Detect the blocker independently of
   // click authority; never use this broader observation to grant permission.
-  const question = scope
+  return scope
     .locator('[role="alert"]:not(.markdown, .markdown *, [data-message-author-role="user"] *, [data-user-message-bubble], [data-user-message-bubble] *)')
     .getByText(/^Allow ChatGPT to use .+\?$/, { exact: true })
     .filter({ visible: true });
-  if (await question.count() > 0) throw chatGptToolApprovalRequiredError();
+}
+
+export async function throwIfChatGptToolApprovalRequired(scope: Pick<Locator, "locator">): Promise<void> {
+  if (await visibleInlineToolApproval(scope).count() > 0) throw chatGptToolApprovalRequiredError();
 }
 
 export async function resolveChatGptToolConfirmation(
@@ -628,18 +632,20 @@ export async function resolveChatGptToolConfirmation(
   timeoutMs = CHATGPT_TOOL_CONFIRMATION_TIMEOUT_MS,
   onVisible?: () => Promise<void>,
   onApprovalPending?: (pending: boolean) => Promise<void>,
+  responseScope?: Pick<Locator, "locator">,
 ): Promise<boolean> {
   const dialogs = page.locator('[role="dialog"], [data-testid="tool-approval-card"], [data-codex-approval-surface="true"]')
     .filter({ has: page.getByText(`Allow ChatGPT to use ${appName}?`, { exact: true }) })
     .filter({ visible: true });
   const dialogCount = await dialogs.count();
-  if (dialogCount === 0) return false;
-  if (dialogCount !== 1) throw new Error("ChatGPT exposed multiple approvals for the selected connector");
-  const dialog = dialogs.first();
+  if (dialogCount > 1) throw new Error("ChatGPT exposed multiple approvals for the selected connector");
+  const inline = dialogCount === 0 && responseScope ? visibleInlineToolApproval(responseScope) : undefined;
+  if (dialogCount === 0 && (!inline || await inline.count() === 0)) return false;
+  const dialog = inline?.first() ?? dialogs.first();
   await onVisible?.();
   if (signal?.aborted) throw new DOMException("ChatGPT web turn aborted", "AbortError");
 
-  if (autoApprove) {
+  if (autoApprove && !inline) {
     // ChatGPT exposes either "Allow once" or the shorter "Allow" for the
     // current one-shot approval. Keep the matcher anchored so persistent
     // actions such as "Always allow" cannot match.
@@ -676,12 +682,15 @@ export async function resolveChatGptToolConfirmation(
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (signal?.aborted) throw new DOMException("ChatGPT web turn aborted", "AbortError");
-      if (!await dialog.isVisible().catch(() => false)) return true;
-      await new Promise(resolveSleep => setTimeout(resolveSleep, Math.min(100, Math.max(1, deadline - Date.now()))));
+      if (!await withBrowserTurnAbort(dialog.isVisible(), signal)) return true;
+      await withBrowserTurnAbort(
+        new Promise(resolveSleep => setTimeout(resolveSleep, Math.min(100, Math.max(1, deadline - Date.now())))),
+        signal,
+      );
     }
 
     if (signal?.aborted) throw new DOMException("ChatGPT web turn aborted", "AbortError");
-    if (!await dialog.isVisible().catch(() => false)) return true;
+    if (!await withBrowserTurnAbort(dialog.isVisible(), signal)) return true;
     throw chatGptToolApprovalRequiredError();
   } catch (error) {
     approvalError = error;
@@ -1959,7 +1968,7 @@ export class ChatGptBrowserWorker {
       return Promise.reject(new Error("ChatGPT connector verification trace id is invalid"));
     }
     return this.enqueueMaintenance("connector verification", () =>
-      this.withMaintenancePage(page => this.verifyConnectorExclusive(page, traceId)));
+      this.withMaintenancePage(page => this.verifyConnectorExclusive(traceId, page)));
   }
 
   inspectSession(detectCapabilities: boolean, traceId?: string): Promise<{
@@ -1974,12 +1983,12 @@ export class ChatGptBrowserWorker {
       return Promise.reject(new Error("ChatGPT session inspection trace id is invalid"));
     }
     return this.enqueueMaintenance("session inspection", () =>
-      this.withMaintenancePage(page => this.inspectSessionExclusive(page, detectCapabilities, traceId)));
+      this.withMaintenancePage(page => this.inspectSessionExclusive(detectCapabilities, traceId, page)));
   }
 
   smokeTest(abortSignal?: AbortSignal): Promise<{ effort: string; response: string }> {
     return this.enqueueMaintenance("smoke test", () =>
-      this.withMaintenancePage(page => this.smokeTestExclusive(page, abortSignal), abortSignal));
+      this.withMaintenancePage(page => this.smokeTestExclusive(abortSignal, page), abortSignal));
   }
 
   inspectLimitsPlan() {
@@ -3813,9 +3822,10 @@ export class ChatGptBrowserWorker {
   }
 
   private async verifyConnectorExclusive(
-    page: Page,
     traceId = `verify_${randomUUID().replaceAll("-", "")}`,
+    selectedPage?: Page,
   ): Promise<string> {
+    const page = selectedPage ?? await this.ensurePage();
     const diagnostics = new ChatGptBrowserDiagnostics(
       traceId,
       this.config.browserDiagnosticsPath ?? join(getConfigDir(), "diagnostics", "browser-turns"),
@@ -3847,9 +3857,9 @@ export class ChatGptBrowserWorker {
   }
 
   private async inspectSessionExclusive(
-    page: Page,
     detectCapabilities: boolean,
     traceId = `inspect_${randomUUID().replaceAll("-", "")}`,
+    selectedPage?: Page,
   ): Promise<{
     authenticated: true;
     newChat: true;
@@ -3858,6 +3868,7 @@ export class ChatGptBrowserWorker {
     extraHighAvailable?: boolean;
     proAvailable?: boolean;
   }> {
+    const page = selectedPage ?? await this.ensurePage();
     if (!detectCapabilities) {
       await this.prepareChatSurface(page);
       return { authenticated: true, newChat: true, url: page.url() };
@@ -3893,7 +3904,8 @@ export class ChatGptBrowserWorker {
     }
   }
 
-  private async smokeTestExclusive(page: Page, abortSignal?: AbortSignal): Promise<{ effort: string; response: string }> {
+  private async smokeTestExclusive(abortSignal?: AbortSignal, selectedPage?: Page): Promise<{ effort: string; response: string }> {
+    const page = selectedPage ?? await this.ensurePage();
     await this.prepareChatSurface(page, undefined, abortSignal);
     const control = await waitForChatGptEffortControl(page, { signal: abortSignal });
     let account = { solAvailable: false, extraHighAvailable: false, proAvailable: false };
@@ -5418,17 +5430,21 @@ export class ChatGptBrowserWorker {
         }
         await throwIfChatGptSessionFailureAlert(page);
         await generation.checkFailure();
-        await throwIfChatGptTerminalErrorAlert(page.locator(chatGptTurnContainerSelector(responseTurn.identity)));
-        await throwIfChatGptDeliveryTimeoutAlert(page, page.locator(chatGptTurnContainerSelector(responseTurn.identity)));
-
+        const responseScope = page.locator(chatGptTurnContainerSelector(responseTurn.identity));
+        await throwIfChatGptTerminalErrorAlert(responseScope);
+        await throwIfChatGptDeliveryTimeoutAlert(page, responseScope);
         if (mode.localTools && await resolveChatGptToolConfirmation(
           page,
           this.config.appName,
           this.config.autoApproveToolCalls,
           turn.abortSignal,
-          CHATGPT_TOOL_CONFIRMATION_TIMEOUT_MS,
+          this.config.browserHost === "chrome-tab"
+            ? CHROME_TAB_TOOL_CONFIRMATION_TIMEOUT_MS : CHATGPT_TOOL_CONFIRMATION_TIMEOUT_MS,
           () => diagnostics.capture(page, "tool-confirmation-visible"),
           async pending => {
+            if (pending) turn.onCommentary?.(
+              "ChatGPT is waiting for tool approval. Review the request in the current ChatGPT tab and click Allow once to continue.",
+            );
             if (!launcherSurfaceId) return;
             await notifyLauncherTurn(this.config.browserHostDescriptorPath!, {
               phase: "approval",
@@ -5437,13 +5453,14 @@ export class ChatGptBrowserWorker {
               pending,
             });
           },
+          responseScope,
         )) {
           internalObservationFaults = 0;
           await new Promise(resolveSleep => setTimeout(resolveSleep, 250));
           continue;
         }
 
-        await throwIfChatGptToolApprovalRequired(page.locator(chatGptTurnContainerSelector(responseTurn.identity)));
+        if (!mode.localTools) await throwIfChatGptToolApprovalRequired(responseScope);
 
         let snapshot = await this.responseDomSnapshot(responseTurn.locator, responseDomCache);
         if (!snapshot.responsePresent) {

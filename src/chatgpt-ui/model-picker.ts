@@ -1,4 +1,4 @@
-import type { Locator, Page } from "playwright-core";
+import { errors, type Locator, type Page } from "playwright-core";
 
 // Control, slider, model rows and announcement formats roll out independently.
 // Keep their evidence here; do not choose an entire page version from one marker.
@@ -335,8 +335,17 @@ export async function activateChatGptEffortMenu(
   await clearGhostEffortState(page, control);
   // Let Playwright wait for stable layout and hit testing after navigation.
   // A forced click can be delivered before the new renderer's viewport is usable.
-  await control.click({ timeout: Math.max(1, settleMs) });
-  const clickedSurface = await waitForEffortSurface(page, control, settleMs);
+  let clickedSurface;
+  try {
+    await control.click({ timeout: Math.max(1, settleMs) });
+    clickedSurface = await waitForEffortSurface(page, control, settleMs);
+  } catch (error) {
+    if (!(error instanceof errors.TimeoutError) || !await control.isVisible() || !await control.isEnabled()
+      || !await control.evaluate(element => element.ownerDocument.hidden)) throw error;
+    // Chrome can stop running the animation frames used to prove click stability
+    // on a background tab. Use the existing activation fallback on this control.
+    clickedSurface = await visibleEffortSurface(page, control);
+  }
   if (clickedSurface) return { method: "click", ...clickedSurface };
 
   await clearGhostEffortState(page, control);
