@@ -5,7 +5,7 @@ import { chromium } from "playwright-core";
 const root = resolve(import.meta.dir, "..");
 const browser = process.env.CHATGPT_DOM_TEST_BROWSER || chromium.executablePath();
 if (!existsSync(browser)) {
-  throw new Error("Install the test browser with bunx --no-install playwright-core install chromium, or set CHATGPT_DOM_TEST_BROWSER.");
+  throw new Error("Install the test browser with bun x --no-install playwright-core install chromium, or set CHATGPT_DOM_TEST_BROWSER.");
 }
 
 async function run(args: string[]): Promise<void> {
@@ -20,13 +20,11 @@ async function run(args: string[]): Promise<void> {
 }
 
 await run(["run", "typecheck"]);
-await run(["test",
+const bridgeTests = [
   "./tests/chrome-conversations.test.ts",
   "./tests/chatgpt-session.test.ts",
   "./tests/chatgpt-web-models.test.ts",
   "./tests/model-catalog.test.ts",
-  "./tests/chatgpt-effort-browser.test.ts",
-  "./tests/chatgpt-model-family-browser.test.ts",
   "./tests/tool-approval-dom.test.ts",
   "./tests/browser-live-progress.test.ts",
   "./tests/browser-turn-binding.test.ts",
@@ -44,7 +42,15 @@ await run(["test",
   "./tests/runtime-layout.test.ts",
   "./tests/tunnel.test.ts",
   "./tests/tunnel-service.test.ts",
+];
+// These browser picker suites use separate test processes and disposable profiles.
+const results = await Promise.allSettled([
+  run(["test", ...bridgeTests]),
+  run(["test", "./tests/chatgpt-effort-browser.test.ts"]),
+  run(["test", "./tests/chatgpt-model-family-browser.test.ts"]),
 ]);
+const failure = results.find(result => result.status === "rejected");
+if (failure) throw failure.reason;
 if (process.platform === "darwin") {
   await run(["run", "scripts/smoke-chrome-tab.ts"]);
 } else {

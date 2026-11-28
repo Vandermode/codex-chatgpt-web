@@ -63,7 +63,7 @@ tab. Regular conversations appear in your ChatGPT history. If a saved conversati
 be verified, Web GPT starts a new one and restores context from Codex.
 
 Before updating the Web GPT runtime, install the test browser once with
-`bunx --no-install playwright-core install chromium`, then run `bun run verify:web-gpt`.
+`bun x --no-install playwright-core install chromium`, then run `bun run verify:web-gpt`.
 This checks the model picker, verification challenges, response and table rendering, manual
 tool approval, local tool calls, tab ownership and reuse, continuation after switching chats,
 and service and tunnel updates against isolated fixtures. The macOS CI job runs the Chrome

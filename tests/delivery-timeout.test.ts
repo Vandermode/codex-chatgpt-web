@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import { ChatGptBrowserWorker, ChatGptCompletionTracker, throwIfChatGptDeliveryTimeoutAlert, throwIfChatGptTerminalErrorAlert } from "../src/adapters/chatgpt-web/browser-worker";
 import { chatGptAssistantTurnSelector, chatGptTurnContainerSelector } from "../src/chatgpt-ui/turns";
 
@@ -41,32 +41,27 @@ test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("delivery timeout belongs to 
   } finally { await browser.close(); }
 }, 20_000);
 
-test.skipIf(!process.env.CHATGPT_DOM_TEST_BROWSER)("a damaged staging acknowledgement fails exactly and permits restarting before the final commit", async () => {
-  const browser = await chromium.launch({ executablePath: process.env.CHATGPT_DOM_TEST_BROWSER, headless: true });
-  try {
-    const expected = `CODEX_MULTIPART_ACK ctx_current 5/6 ${"a".repeat(64)}`;
-    for (const actual of [expected, expected.slice(0, -2), expected.replace('ctx_current', 'ctx_other')]) {
-      // Each transaction begins in a new document with its own response observers.
-      const page = await browser.newPage();
-      try {
-        await page.setContent(`<section data-turn-key="current"><div data-user-message-bubble>Stage 5</div>
-          <div data-content-search-unit-key="current:assistant"><div data-conversation-role="assistant"></div><div class="markdown"><p>${actual}</p></div></div>
-          <div class="turn-action-controls"><button data-testid="copy-turn-action-button">Copy</button></div></section>`);
-        const identity = 'group:assistant:current';
-        const binding = { identity, locator: page.locator(chatGptAssistantTurnSelector(identity)), acceptedTurnIdentities: [identity] };
-        const worker = Object.create(ChatGptBrowserWorker.prototype) as any;
-        const inspected = await worker.responseDomSnapshot(binding.locator);
-        expect(inspected.visibleText).toBe(actual);
-        expect(inspected.completionActionVisible).toBeTrue();
-        // This case checks acknowledgement content. The outer test owns the time
-        // limit so slow browser probes cannot trigger the unrelated stage timeout.
-        const result = worker.waitForMultipartAcknowledgement(page, binding, {},
-          { acknowledgement: expected }, undefined, undefined, undefined, new ChatGptCompletionTracker(0));
-        if (actual === expected) expect((await result).identity).toBe(identity);
-        else await expect(result).rejects.toMatchObject({ code: 'multipart_acknowledgement_mismatch', retryable: true });
-      } finally {
-        await page.close();
-      }
-    }
-  } finally { await browser.close(); }
-}, 90_000);
+test("a damaged staging acknowledgement fails exactly and permits restarting before the final commit", async () => {
+  // Finish with a stable response and no browser alerts. DOM rendering is covered
+  // separately, so delivery of these snapshots does not depend on Chrome timing.
+  const quiet = {
+    locator: () => quiet, filter: () => quiet, getByText: () => quiet, getByTestId: () => quiet,
+    first: () => quiet, last: () => quiet, isVisible: async () => false,
+    evaluateAll: async () => false,
+  };
+  const page = { ...quiet, isClosed: () => false } as unknown as Page;
+  const identity = "group:assistant:current";
+  const binding = { identity, locator: page.locator(chatGptAssistantTurnSelector(identity)), acceptedTurnIdentities: [identity] };
+  const expected = `CODEX_MULTIPART_ACK ctx_current 5/6 ${"a".repeat(64)}`;
+  for (const actual of [expected, expected.slice(0, -2), expected.replace("ctx_current", "ctx_other")]) {
+    const worker = Object.create(ChatGptBrowserWorker.prototype) as any;
+    worker.responseDomSnapshot = async () => ({
+      responsePresent: true, visibleText: actual, fullHtml: `<p>${actual}</p>`,
+      completionActionVisible: true, traceBlocks: [],
+    });
+    const result = worker.waitForMultipartAcknowledgement(page, binding, {},
+      { acknowledgement: expected }, undefined, undefined, undefined, new ChatGptCompletionTracker(0));
+    if (actual === expected) expect((await result).identity).toBe(identity);
+    else await expect(result).rejects.toMatchObject({ code: "multipart_acknowledgement_mismatch", retryable: true });
+  }
+});

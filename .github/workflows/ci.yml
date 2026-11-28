@@ -54,7 +54,7 @@ jobs:
       - run: bun run verify
       - name: Install the Web GPT test browser
         if: runner.os == 'macOS'
-        run: bunx --no-install playwright-core install chromium
+        run: bun x --no-install playwright-core install chromium
       - name: Verify Web GPT browser regressions
         if: runner.os == 'macOS'
         run: bun run verify:web-gpt
