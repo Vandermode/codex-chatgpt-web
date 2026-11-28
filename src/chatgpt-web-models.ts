@@ -97,7 +97,7 @@ export const CHATGPT_WEB_LUNA_BIGGER_AUTO_COMPACT_TOKEN_LIMIT =
   * CHATGPT_WEB_BIGGER_CONTEXT_MULTIPLIER;
 // Rechecked 2026-10-08 on Pro: GPT-6 Medium/High/Extra High retained all 12
 // markers at 253k input tokens but lost the oldest markers at 283k.
-// Rechecked 2026-11-23 on Pro: GPT-6.2 Sol Medium matched the same boundary
+// Rechecked 2026-11-23 on Pro: GPT-6.2 Medium matched the same boundary
 // (12/12 random codes at 253k; 8/12 with part 1 lost at 283k; 6.2 Instant
 // recalled 4/4 at 103k single-message but dropped part 1 at 160k two-part).
 // Keep room below the passing boundary and compact before reaching this ceiling.
@@ -483,8 +483,8 @@ export const CHATGPT_WEB_LEGACY_MODEL_ROUTES: readonly ChatGptWebAutomaticModelR
 export const CHATGPT_WEB_MODEL_ROUTES: readonly ChatGptWebAutomaticModelRoute[] = [
   {
     slug: "chatgpt-web/gpt-6.2-sol-instant",
-    displayName: "GPT-6.2 Sol Instant (Web)",
-    description: "GPT-6.2 Sol Instant through ChatGPT. Uses standard context even when Bigger Context is enabled.",
+    displayName: "GPT-6.2 Instant (Web)",
+    description: "GPT-6.2 at the Instant setting in ChatGPT Chat. Uses standard context even when Bigger Context is enabled.",
     interactionMode: "automatic",
     backendModel: CHATGPT_WEB_BACKEND_MODEL,
     modelFamily: "6.2",
@@ -495,8 +495,8 @@ export const CHATGPT_WEB_MODEL_ROUTES: readonly ChatGptWebAutomaticModelRoute[] 
   },
   {
     slug: "chatgpt-web/gpt-6.2-sol",
-    displayName: "GPT-6.2 Sol (Web)",
-    description: "GPT-6.2 Sol with Medium, High, or account-supported Extra High. Experimental Bigger Context is available on Plus and Pro, with a context window sized for the account.",
+    displayName: "GPT-6.2 (Web)",
+    description: "GPT-6.2 in ChatGPT Chat with Medium, High, or account-supported Extra High. Experimental Bigger Context is available on Plus and Pro, with a context window sized for the account.",
     interactionMode: "automatic",
     backendModel: CHATGPT_WEB_BACKEND_MODEL,
     modelFamily: "6.2",

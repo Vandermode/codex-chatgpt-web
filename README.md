@@ -32,7 +32,7 @@ Full harness mode connects ChatGPT to the current task’s files, terminal, tool
 
 ## Get started
 
-**Available models:** Free/Go → **Luna / Think**. Paid accounts → **GPT-6.2 Sol**, **GPT-6 Sol**, and **GPT-5.6 Sol**, with **Instant–High**, plus **Extra High** and **Pro** when available. Each version has its own entry; existing chats keep their selected version. Availability depends on your account and workspace.
+**Available models:** Free/Go → **Luna / Think**. Paid accounts → **GPT-6.2**, **GPT-6 Sol**, and **GPT-5.6 Sol** with **Instant–High**, plus **Extra High** when available. **Pro** has separate entries for **GPT-6** and **GPT-5.6** on accounts with access. Each version has its own entry; existing chats keep their selected version. Availability depends on your account and workspace.
 
 1. **Install the launcher** using the download for your system above.
 2. **Sign in to ChatGPT** in the embedded browser and run the browser smoke test.
