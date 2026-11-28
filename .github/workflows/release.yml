@@ -46,6 +46,12 @@ jobs:
         if: runner.os == 'Linux'
         run: bun run launcher/scripts/prepare-linux-appimage-tools.cjs
       - run: bun run verify
+      - name: Install the Web GPT test browser
+        if: matrix.runner == 'macos-15'
+        run: bunx --no-install playwright-core install chromium
+      - name: Verify Web GPT browser regressions before packaging
+        if: matrix.runner == 'macos-15'
+        run: bun run verify:web-gpt
       - run: bun run app:package
       - name: Verify Linux AppImage ABI on current Arch
         if: runner.os == 'Linux' && runner.arch == 'X64'

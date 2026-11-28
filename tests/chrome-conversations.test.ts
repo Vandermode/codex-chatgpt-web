@@ -14,6 +14,7 @@ import { compileChatGptWebPrompt } from "../src/adapters/chatgpt-web/prompt";
 const firstId = "01384927-d34d-4f10-9bf2-ca8214f1c391";
 const secondId = "02863475-062c-4bbd-9296-57acfe73cc9a";
 const connector = "Codex Native2";
+const capabilities = { localToolsEnabled: false, solAvailable: true, extraHighAvailable: false, proAvailable: false };
 const user = (text: string) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
 const reply = (text: string, phase = "final_answer") => ({
   type: "message", role: "assistant", phase, content: [{ type: "output_text", text }],
@@ -42,9 +43,7 @@ test("selected Chrome conversations persist independently and resume the exact n
     expect(resumeA.resumeInput?.context.messages).toMatchObject([
       { role: "user", content: "What was the marker?" },
     ]);
-    const prompt = compileChatGptWebPrompt(resumeA.resumeInput!,
-      { localToolsEnabled: false, solAvailable: true, proAvailable: false },
-      undefined, { resumeCodexConversation: true });
+    const prompt = compileChatGptWebPrompt(resumeA.resumeInput!, capabilities, undefined, { resumeCodexConversation: true });
     expect(prompt.text).toContain("Read it together with the earlier Codex context blocks and replies");
     expect(prompt.text).toContain("The continuation of the task context is complete.");
     const edited = prepareChromeConversation(followUp(user("A, edited"), reply("Ready")), "thread-a", connector);
@@ -63,7 +62,10 @@ test.skipIf(!browserPath)("the Chrome worker switches A, B, A and waits for a sa
   const home = mkdtempSync(join(tmpdir(), "codex-chrome-reopen-"));
   const previousHome = process.env.CODEX_CHATGPT_WEB_HOME;
   process.env.CODEX_CHATGPT_WEB_HOME = home;
-  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  const browser = await chromium.launch({
+    executablePath: browserPath, headless: true,
+    args: ["--host-resolver-rules=MAP chatgpt.com ~NOTFOUND"],
+  });
   const page = await browser.newPage();
   try {
     const directory = join(home, "runtime", "chrome-conversations");
@@ -71,9 +73,10 @@ test.skipIf(!browserPath)("the Chrome worker switches A, B, A and waits for a sa
       runChromeTurn(turn: BrowserTurn, page: Page): Promise<string>;
       runBrowserTurn(turn: BrowserTurn, surface: undefined, page: Page, reused?: boolean): Promise<string>;
     };
+    let expectReuse = true;
     worker.runBrowserTurn = async (_turn, _surface, selected, reused) => {
       expect(selected).toBe(page);
-      expect(reused).toBe(true);
+      expect(Boolean(reused)).toBe(expectReuse);
       return selected.url();
     };
     await page.route("https://chatgpt.com/**", route => {
@@ -103,16 +106,23 @@ test.skipIf(!browserPath)("the Chrome worker switches A, B, A and waits for a sa
       const resumed = prepareChromeConversation(request(user(label), reply(`Ready ${label}`), user("Continue")), threadId, connector);
       return { id, resumed };
     });
-    for (const { id, resumed } of [turns[0]!, turns[1]!, turns[0]!]) {
-      const context = compileChatGptWebPrompt(resumed.resumeInput!,
-        { localToolsEnabled: false, solAvailable: true, proAvailable: false });
+    const resume = ({ resumed }: typeof turns[number]) => {
+      const context = compileChatGptWebPrompt(resumed.resumeInput!, capabilities);
       const prepare = async () => ({ ...context, release: () => {} });
-      expect(await worker.runChromeTurn({
+      return worker.runChromeTurn({
         traceId: "chrome-reopen-fixture", modelId: "gpt-5.6-sol",
-        capabilities: { localToolsEnabled: false, solAvailable: true, proAvailable: false },
+        capabilities,
         chromeConversation: resumed.turn, prepare, prepareResume: prepare, onTextDelta: () => {},
-      }, page)).toBe(chromeConversationUrl(id));
+      }, page);
+    };
+    for (const turn of [turns[0]!, turns[1]!, turns[0]!]) {
+      expect(await resume(turn)).toBe(chromeConversationUrl(turn.id));
     }
+    expectReuse = false;
+    await page.route(chromeConversationUrl(secondId), route => route.fulfill({
+      contentType: "text/html", body: "<script>history.replaceState(null, '', '/')</script>",
+    }));
+    expect(await resume(turns[1]!)).toBe("https://chatgpt.com/");
   } finally {
     await browser.close();
     if (previousHome === undefined) delete process.env.CODEX_CHATGPT_WEB_HOME;
