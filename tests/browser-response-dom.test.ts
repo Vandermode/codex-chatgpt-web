@@ -90,6 +90,21 @@ const followupFixture = (root = 'data-markdown-text-style="assistant-message"') 
 <div><span>Clarify the result</span><span>Shorten the report</span></div>
 </div></div></div></div><button data-testid="copy-turn-action-button" aria-label="Copy"></button></section>`;
 
+test("streaming a wrapped browser table keeps its header and rows together", async () => {
+  const response = await snapshot(`<section id="turn"><div class="markdown">
+    <p data-start="0" data-end="3">示例资料</p>
+    <div data-start="4" data-end="40"><div class="overflow-auto"><table>
+      <thead><tr><th><p>作者</p></th><th><p>参考价值</p></th></tr></thead>
+      <tbody><tr><td><p>示例作者</p></td><td><p>光学<br>AI | 硬件</p></td></tr></tbody>
+    </table></div></div>
+    <p data-start="41" data-end="46">后续说明</p>
+  </div></section>`);
+  const buffer = new ChatGptMarkdownBuffer(undefined, 0);
+  const header = "示例资料\n\n| 作者 | 参考价值 |\n| --- | --- |\n| 示例作者 | 光学 AI \\| 硬件 |";
+  expect(buffer.observe(response.markdownSegments, 0)).toBe(header);
+  expect(buffer.finish()).toEqual({ markdown: `${header}\n\n后续说明`, delta: "\n\n后续说明" });
+});
+
 test("#974 remounting captured Mermaid previews cannot interrupt the surrounding answer", async () => {
   const captured = readFileSync(new URL("./fixtures/chatgpt-mermaid-preview-2026-11-10.html", import.meta.url), "utf8");
   const code = '<pre><code class="language-mermaid">flowchart TD\n  A --&gt; B</code></pre>';

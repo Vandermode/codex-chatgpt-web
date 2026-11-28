@@ -13,6 +13,18 @@ const turndown = new TurndownService({
 });
 
 turndown.use(gfm);
+turndown.addRule("singleLineTableCell", {
+  filter: ["th", "td"],
+  replacement: (content, node) => {
+    // ChatGPT wraps cell contents in paragraphs. Their block boundaries must
+    // stay inside the cell because GFM parses each physical line as one row.
+    const inline = linkObsidianWikiLinks(content.trim())
+      .replace(/[ \t]*[\r\n]+[ \t\r\n]*/g, " ")
+      .replace(/\|/g, "\\|");
+    const first = (node as HTMLElement).previousElementSibling === null;
+    return `${first ? "| " : " "}${inline} |`;
+  },
+});
 turndown.remove(["button", "script", "style"]);
 turndown.addRule("removeImages", {
   filter: node => ["IMG", "PICTURE", "SOURCE"].includes(node.nodeName),

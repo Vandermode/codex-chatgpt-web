@@ -1,6 +1,25 @@
 import { expect, test } from "bun:test";
 import { ChatGptMarkdownBuffer, chatGptHtmlToMarkdown } from "../src/adapters/chatgpt-web/markdown";
 
+test("ChatGPT table cells with paragraphs and line breaks produce complete GFM rows", () => {
+  const table = `<table>
+    <thead><tr><th><p>作者</p></th><th align="right"><p>页数</p></th><th><p>参考价值</p></th></tr></thead>
+    <tbody>
+      <tr><td><p><strong>示例甲</strong></p></td><td><p>5</p></td>
+        <td><p><a href="https://example.com">材料</a><br>光学 | AI</p><p><code>A|B</code></p></td></tr>
+      <tr><td><p>[[Notes/profile|示例乙]]</p></td><td></td><td><p>计算成像</p></td></tr>
+    </tbody>
+  </table>`;
+  expect(chatGptHtmlToMarkdown(`<p>相关资料</p>${table}<p>下一段</p>`)).toBe(
+    "相关资料\n\n"
+    + "| 作者 | 页数 | 参考价值 |\n"
+    + "| --- | --: | --- |\n"
+    + "| **示例甲** | 5 | [材料](https://example.com) 光学 \\| AI `A\\|B` |\n"
+    + "| [示例乙](<Notes/profile.md>) |  | 计算成像 |\n\n"
+    + "下一段",
+  );
+});
+
 test("atomic summaries accept a revised draft while ordinary streamed answers still reject changes", () => {
   const first = { key: "a", tag: "p", html: "<p>Earlier summary.</p>", text: "Earlier summary.", streamable: true };
   const second = { key: "b", tag: "p", html: "<p>Final detail.</p>", text: "Final detail.", streamable: true };
