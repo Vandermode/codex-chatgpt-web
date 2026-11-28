@@ -759,7 +759,8 @@ export async function responseRequest(
       // new turn_id. Its last human prompt still belongs to the stopped turn and must not be
       // replayed as new work. HTTP 400 makes that malformed recovery request terminal instead of
       // allowing Codex to retry it as an upstream 502.
-      return formatErrorResponse(400, "invalid_request_error", message);
+      return formatErrorResponse(400, "invalid_request_error",
+        "The last user message belongs to a different Codex turn. Send it as a new message to continue.");
     }
     if (!message.includes("requires native Codex turn_id metadata")
       && !message.includes("requires a current-turn user message")) throw error;

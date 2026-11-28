@@ -396,6 +396,17 @@ const chatGptTerminalErrorAlert = (scope: ChatGptTextScope): Locator => scope
   .getByText(/Something went wrong[\s\S]*help\.openai\.com/i)
   .last();
 
+function isChatGptSecurityCheck(response: Pick<Response, "status" | "headers"> | null | undefined): boolean {
+  return response?.status() === 403 && response.headers()["cf-mitigated"]?.toLowerCase() === "challenge";
+}
+
+function chatGptSecurityCheckError(): ChatGptWebAdapterError {
+  return new ChatGptWebAdapterError(
+    "ChatGPT is waiting for human verification in the browser. Complete the check in the Web GPT browser, then send a new message in Codex.",
+    { status: 403, errorType: "permission_error", code: "chatgpt_security_check", retryable: false },
+  );
+}
+
 // ChatGPT can reject an input with either HTTP 413 or a terminal error event inside HTTP 200 SSE.
 // Observe only browser-issued submissions from this owned page after Send is activated;
 // an old response, another tab, or a background endpoint cannot classify this turn.
@@ -422,11 +433,8 @@ export class ChatGptSubmissionRejectionObserver {
   private readonly onResponse = (response: Response): void => {
     if (!this.requests.delete(response.request())) return;
     const contentType = response.headers()["content-type"];
-    if (response.status() === 403 && response.headers()["cf-mitigated"]?.toLowerCase() === "challenge") {
-      const error = new ChatGptWebAdapterError(
-        "ChatGPT blocked this request with a browser security check. Open ChatGPT in the launcher, complete any check shown there, then retry.",
-        { status: 403, errorType: "permission_error", code: "chatgpt_security_check", retryable: false },
-      );
+    if (isChatGptSecurityCheck(response)) {
+      const error = chatGptSecurityCheckError();
       this.checks.push(Promise.resolve(error));
       this.onRejected?.(error);
       return;
@@ -2401,8 +2409,9 @@ export class ChatGptBrowserWorker {
     // document and made the first verification race a second SPA bootstrap. A leased turn starts on
     // about:blank and therefore still performs exactly one navigation through this same method.
     const targetUrl = chatGptNewChatUrl(this.config.useTemporaryChats);
+    let navigation: Response | null | undefined;
     if (page.url() !== targetUrl) {
-      await withBrowserTurnAbort(page.goto(targetUrl, {
+      navigation = await withBrowserTurnAbort(page.goto(targetUrl, {
         waitUntil: "domcontentloaded",
         timeout: 60_000,
       }), abortSignal);
@@ -2410,7 +2419,18 @@ export class ChatGptBrowserWorker {
     }
     // A failed page read is not evidence of an expired login. Preserve the actual
     // observation error; the authenticated-session check below owns login failures.
-    const composer = await this.activeComposer(page, 30_000, abortSignal);
+    const composer = await this.activeComposer(page, 30_000, abortSignal).catch(async error => {
+      throwIfPromptAttachmentAborted(abortSignal);
+      // An initial challenge may clear in the browser. Report it only when the composer
+      // failed to load and the same page still shows the verification interstitial.
+      if (isChatGptSecurityCheck(navigation) && page.url() === targetUrl
+        && await withChatGptBrowserObservationTimeout(page.title(), CHATGPT_BROWSER_OBSERVATION_PROBE_TIMEOUT_MS)
+          .then(title => /^Just a moment(?:\.{3}|…)?$/i.test(title.trim()), () => false)) {
+        throwIfPromptAttachmentAborted(abortSignal);
+        throw chatGptSecurityCheckError();
+      }
+      throw error;
+    });
     throwIfPromptAttachmentAborted(abortSignal);
     await captureDiagnostic?.("composer-ready");
     await throwIfChatGptSessionFailureAlert(page);

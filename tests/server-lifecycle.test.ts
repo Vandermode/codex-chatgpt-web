@@ -989,7 +989,7 @@ test("a restart recovery turn without a new user instruction fails terminally in
     error: {
       code: "invalid_request_error",
       type: "invalid_request_error",
-      message: "ChatGPT web current user message conflicts with native Codex turn_id metadata",
+      message: "The last user message belongs to a different Codex turn. Send it as a new message to continue.",
     },
   });
   expect(adapterConstructions).toBe(0);

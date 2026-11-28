@@ -40,6 +40,40 @@ test.each([false, true])("new chats use the explicit mode and reject other surfa
   }
 });
 
+test("chat preparation identifies an unresolved navigation challenge without treating a cleared one as a failure", async () => {
+  const prepare = (ChatGptBrowserWorker.prototype as any).prepareChatSurface;
+  const target = chatGptNewChatUrl(true);
+  const missingComposer = new Error("ChatGPT composer is unavailable");
+  for (const { title, header, loaded, expected } of [
+    { title: "Just a moment...", header: "challenge", loaded: false, expected: "challenge" },
+    { title: "ChatGPT", header: "challenge", loaded: false, expected: "original" },
+    { title: "Just a moment...", header: undefined, loaded: false, expected: "original" },
+    { title: "ChatGPT", header: "challenge", loaded: true, expected: "ready" },
+  ]) {
+    let url = "about:blank";
+    const absent = { filter: () => absent, last: () => absent, isVisible: async () => false };
+    const composer = { count: async () => 1, nth: () => composer, isVisible: async () => true };
+    const page = {
+      url: () => url,
+      title: async () => title,
+      goto: async () => { url = target; return { status: () => 403, headers: () => ({ "cf-mitigated": header }) }; },
+      locator: (selector: string) => selector === CHATGPT_COMPOSER_SELECTOR ? composer : absent,
+    };
+    const prepared = prepare.call({
+      config: { useTemporaryChats: true },
+      activeComposer: async () => {
+        if (!loaded) throw missingComposer;
+        return composer;
+      },
+    }, page);
+    if (expected === "ready") expect(await prepared).toBe(composer);
+    else if (expected === "challenge") await expect(prepared).rejects.toMatchObject({
+      code: "chatgpt_security_check", status: 403, retryable: false,
+    });
+    else await expect(prepared).rejects.toBe(missingComposer);
+  }
+});
+
 test("composer and effort selectors exclude unrelated editable fields and menu buttons", () => {
   const { createDocument } = require("@mixmark-io/domino") as { createDocument(html: string): Document };
   const document = createDocument(`<body><form>
