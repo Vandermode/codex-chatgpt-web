@@ -13,7 +13,7 @@ import { type ChromeTabBroker, chromeTabStatus, startChromeTabBroker } from "../
 // Use playwright chromium (Chrome for Testing) and an isolated profile. Route all
 // site traffic to a fixture so this needs neither a real account nor its cookies.
 assert.equal(process.platform, "darwin", "This smoke test expects macOS Chrome for Testing.");
-const executable = chromium.executablePath();
+const executable = process.env.CHATGPT_DOM_TEST_BROWSER || chromium.executablePath();
 assert.match(executable, /Google Chrome for Testing\.app/);
 const work = mkdtempSync("/tmp/codex-web-tab-");
 let broker: ChromeTabBroker | undefined;

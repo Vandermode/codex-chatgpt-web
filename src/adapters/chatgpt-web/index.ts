@@ -488,6 +488,7 @@ export function createChatGptWebAdapter(
       const compile = experimentalBiggerContext ? compileBiggerContextPrompt : compileChatGptWebPrompt;
       return compile(input, turnCapabilities, turnToken, {
         appName: worker.appName, includeContextTokenBreakdown: true, captureLunaCheckpoint, experimentalSkillAttachments,
+        resumeCodexConversation: chromeConversation !== undefined && input === resumeInput,
         multipartTransactionId: transactionId,
       });
     };

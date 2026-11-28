@@ -62,6 +62,18 @@ operating mode. Switching Codex threads opens the corresponding conversation in 
 tab. Regular conversations appear in your ChatGPT history. If a saved conversation can no longer
 be verified, Web GPT starts a new one and restores context from Codex.
 
+Before updating the Web GPT runtime, install the test browser once with
+`bunx --no-install playwright-core install chromium`, then run `bun run verify:web-gpt`.
+This checks the model picker, verification challenges, response and table rendering, manual
+tool approval, local tool calls, tab ownership and reuse, continuation after switching chats,
+and service and tunnel updates against isolated fixtures. The macOS CI job runs the Chrome
+Native Messaging smoke test with a separate browser profile.
+
+After deployment, run `bun run smoke:chrome-history` with the Web GPT extension connected to
+an idle signed-in Chrome tab. It sends synthetic prompts to GPT-6.2 (Web), switches A → B → A → B,
+and checks each reply and its original chat ID. The two regular test chats appear in ChatGPT
+history. Pass the native Codex executable path as an argument when it differs from the default.
+
 Chrome shows a debugging banner during each turn. The unpacked extension requests Chrome's
 debugging permission to operate the selected tab. Click the extension icon again to disconnect
 or use `codex-chatgpt-web chrome-tab status` to check the connection. Complete any browser

@@ -4741,18 +4741,24 @@ export class ChatGptBrowserWorker {
     let resume = false;
     try {
       if (chromeConversationId(page.url()) !== head.conversationId) {
-        await withBrowserTurnAbort(page.goto(chromeConversationUrl(head.conversationId), {
+        const navigation = await withBrowserTurnAbort(page.goto(chromeConversationUrl(head.conversationId), {
           waitUntil: "domcontentloaded", timeout: 20_000,
         }), signal);
+        if (isChatGptSecurityCheck(navigation)) throw chatGptSecurityCheckError();
       }
-      if (chromeConversationId(page.url()) === head.conversationId) {
-        await withBrowserTurnAbort(page.locator(chatGptAssistantTurnSelector(head.assistant)).waitFor({
-          state: "attached", timeout: 7_000, signal,
-        }), signal);
+      // A reopened chat mounts its turn wrappers before the completed answer renders.
+      // Match the full checkpoint after React has restored the last exchange.
+      const deadline = Date.now() + 12_000;
+      while (chromeConversationId(page.url()) === head.conversationId && Date.now() < deadline) {
+        throwIfPromptAttachmentAborted(signal);
         resume = await this.matchesChromeConversationHead(page, head, signal);
+        if (resume) break;
+        await Bun.sleep(150);
       }
-    } catch {
+    } catch (error) {
       throwIfPromptAttachmentAborted(signal);
+      if (error instanceof ChatGptWebAdapterError) throw error;
+      console.warn(`[chatgpt-web] could not reopen the selected Chrome conversation for trace=${turn.traceId}`);
     }
     // The saved page can have its own unfinished reply or draft.
     await this.assertSelectedChromeTabIdle(page, signal);
